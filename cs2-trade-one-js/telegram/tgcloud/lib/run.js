@@ -1,5 +1,14 @@
 import { summarizeHistory } from './estimate.js'
-import { collect, restore, chooseNames, attachRival, groupKey } from './candidates.js'
+import {
+  pages,
+  learn,
+  remember,
+  collect,
+  restore,
+  chooseNames,
+  attachRival,
+  groupKey
+} from './candidates.js'
 import { defaults, evaluate, order } from './rules.js'
 import {
   read,
@@ -84,11 +93,11 @@ export function storage(kv, owner) {
     swap,
     init: () => kv.add(key, initial()),
     once: (id) => kv.add(key + '/event/' + id, 1, { ttl: 172800 }),
-    page: async (id, data) => {
+    page: async (id, data, ttl = 600) => {
       const path = key + '/page/' + id
       if (data === undefined) return kv.get(path, { consistent: true })
       check(bytes(data) < 60000, 'Превышен размер очереди')
-      return kv.set(path, data, { ttl: 600 })
+      return kv.set(path, data, { ttl })
     },
     history: async (id, data) => {
       const path = key + '/sales/' + id
@@ -140,6 +149,10 @@ function newJob(s, t, mode, target) {
       active: 0,
       invalid: 0,
       stats: 0,
+      uniqueNames: 0,
+      requests: 0,
+      catalogReads: 0,
+      indexReads: 0,
       cacheHits: 0,
       summaries: 0,
       evaluated: 0,
@@ -170,8 +183,17 @@ function choose(s, j, m, at, now) {
     return { part: same >= 0 ? same : j.target.part % total, files }
   }
   if (!c || c.at !== at || c.signature !== signature || c.seen.length === total) {
-    c = s.coverage = { at, signature, total, seen: [], failed: [], since: now }
+    c = s.coverage = {
+      at,
+      signature,
+      total,
+      seen: [],
+      failed: [],
+      since: now,
+      stamp: j.id + '-' + j.step
+    }
   }
+  if (!s.checked && !s.next && total > PARTS * 2) s.next = total - PARTS
   let part = s.next % total
   const done = new Set([...c.seen, ...c.failed])
   if (done.size >= total) {
@@ -305,7 +327,8 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
       if (tick) b.lastTick = tick
     }
     if (!b.started) b.started = t
-    if (a.job && !target && t - a.job.row.started < 300000 && a.job.recoveries !== 1) {
+    if (a.job && !a.job.row.historyReasons) b.job = null
+    if (b.job && !target && t - a.job.row.started < 300000 && a.job.recoveries !== 1) {
       // Истёкшая аренда после ошибки очереди или прерванной задачи.
       b.job.step++
       b.job.busy = false
@@ -334,6 +357,17 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
       (job.mode === 'auto' && !first.on)
     )
       return false
+    if (!job.row.historyReasons) {
+      // Билеты 2.0 не содержат очереди кандидатов. Фильтры и режим владельца сохраняются.
+      await db.change((s) => {
+        if (s.job?.id !== job.id || s.job.step !== job.step) return false
+        s.job = null
+        s.request = null
+        s.status = s.on ? 'Обновлено • ожидается проверка' : 'Пауза'
+        return true
+      })
+      return false
+    }
     const lock = clone(first)
     lock.job.busy = true
     lock.job.until = t + LEASE
@@ -345,6 +379,9 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
     let requests = 0
     const get = async (path) => {
       check(++requests <= 3, 'Лимит запросов')
+      r.requests = (r.requests || 0) + 1
+      if (path === catalog) r.catalogReads = (r.catalogReads || 0) + 1
+      if (path === manifest) r.indexReads = (r.indexReads || 0) + 1
       b.attempt = now()
       return read(fetcher, path, now)
     }
@@ -399,6 +436,7 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
       return false
     }
     const end = async () => {
+      await remember(db, b, j, now())
       b.status = summary(b, j, now())
       return commit()
     }
@@ -424,7 +462,7 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
           return commit(2)
         }
         const { selected, cursor } = chooseNames(picks, b.watch, b.historyCursor || '')
-        if (!j.target) b.historyCursor = cursor
+        if (!j.target) j.nextCursor = cursor
         for (const l of selected) {
           const stored = b.lots.find((x) => x.id === l.id && x.price === l.price)
           if (stored?.hint)
@@ -438,14 +476,34 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
       return end()
     }
     const afterHistory = async () => {
+      if (j.nextCursor && j.work.after === 'end' && r.stats > 0) b.historyCursor = j.nextCursor
       const after = j.work.after
       delete j.work
       return after === 'tail' ? tail() : end()
     }
     try {
       if (j.stage === 'offer') {
-        const m = await get(manifest),
-          at = inspectIndex(m)
+        let m =
+          j.index && validTime(j.index.read, now(), 15000) && j.index.left > 0
+            ? await db.page(j.index.key)
+            : null
+        if (m && validTime(m.time * 1000, now(), 270000)) j.index.left--
+        else {
+          m = await get(manifest)
+          const stamp = inspectIndex(m)
+          if (!j.target && m.items.length > PARTS * 2 && validTime(stamp, now(), 270000)) {
+            const key = j.id + '-' + j.step + '-index'
+            j.index = { key, read: now(), left: 3 }
+            await db.page(key, {
+              time: m.time,
+              items: m.items,
+              format: m.format,
+              success: true,
+              currency: 'RUB'
+            })
+          }
+        }
+        const at = inspectIndex(m)
         if (!validTime(at, now())) {
           b.status = 'Данные устарели • снимок предложений или время неверно'
           note(r, b.status)
@@ -460,6 +518,7 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
           rows = await get('full-export/' + file)
           check(Array.isArray(rows))
         } catch (e) {
+          delete j.index
           if (e.retry || retryable(e, j)) throw e
           advance(b, j, part, files, false, now())
           r.attempts++
@@ -468,10 +527,16 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
           if (j.target) j.verdict = 'Не подтверждён • файл недоступен'
           return await tail()
         }
-        const { lots, ids, reasons, bad } = select(rows, m, part, b, now())
+        const { lots, below, ids, reasons, bad } = select(rows, m, part, b, now())
         if (!validTime(at, now())) {
           b.status = 'Данные устарели во время чтения'
           return commit()
+        }
+        const isCurrent = b.coverage?.at === at && b.coverage.signature === [...files].sort().join(',')
+        const snapshot = isCurrent ? b.coverage.stamp || String(at) : j.id + '-' + j.step
+        for (const l of [...lots, ...below]) {
+          l.file = file
+          l.snapshot = snapshot
         }
         const list = j.target
           ? lots.filter(
@@ -525,6 +590,22 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
         b.checked += rows.length
         j.tries = 0
         advance(b, j, part, files, true, now())
+        if (!j.target) {
+          const seen = new Map(
+            b.lots.filter((l) => l.at === at && l.file !== file).map((l) => [l.id, l])
+          )
+          for (const l of list) {
+            const previous = seen.get(l.id)
+            if (
+              previous &&
+              (previous.price !== l.price ||
+                previous.name !== l.name ||
+                previous.key !== l.key ||
+                previous.conflict)
+            )
+              l.conflict = true
+          }
+        }
         b.lots = b.lots.filter((l) =>
           j.target
             ? l.id !== j.target.id
@@ -532,7 +613,10 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
         )
         const ranked = []
         for (const l of list) {
-          l.file = file
+          if (l.conflict) {
+            add(r, 'Конфликт ID')
+            continue
+          }
           if (!l.bid) {
             add(r, 'Нет точной заявки')
             continue
@@ -546,11 +630,13 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
         }
         if (j.target && list.length) {
           const l = list[0]
-          const competitors = lots.filter((x) => x.id !== l.id && groupKey(x) === groupKey(l))
+          const competitors = [...lots, ...below].filter(
+            (x) => x.id !== l.id && groupKey(x) === groupKey(l)
+          )
           if (j.target.rival && j.target.rival.file !== file) competitors.push(j.target.rival)
           attachRival(l, competitors)
         }
-        if (!j.verdict) await collect(db, b, j, list, ids, now())
+        if (!j.verdict) await collect(db, b, j, list, ids, now(), below)
         save(b, list, now(), j.target?.id)
         if (b.wait > now()) return end()
         if (ranked.length) {
@@ -569,8 +655,10 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
         // Вторая сверка только для короткого списка, без повторного чтения книги на каждом файле.
         try {
           const data = await get(orders)
-          const display = b.lots.filter((l) => !l.bid)
+          const pool = (await restore(db, j.pool)) || []
+          const display = [...pool, ...b.lots.filter((l) => !l.bid)]
           const book = match(display, data, now())
+          if (pool.length) j.pool = await pages(db, j.id + '-' + j.step + '-updated', pool)
           r.quotes = book.bidAt
           r.active = book.active
           r.invalid = book.invalid
@@ -593,12 +681,20 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
         if (j.stage === 'catalog') {
           const idx = (await get(catalog))?.history
           check(idx && typeof idx === 'object' && !Array.isArray(idx))
-          for (const group of groups) {
-            const id = idx[group.name]
-            group.code =
-              Object.hasOwn(idx, group.name) && /^\d{1,15}$/.test(String(id)) ? String(id) : ''
+          // Одна загрузка справочника для нескольких страниц, без сохранения всего справочника.
+          const until = Math.min(w.number, w.index + 6)
+          for (let index = w.index; index < until; index++) {
+            const idKey = w.prefix + '-' + index
+            const page = index === w.index ? groups : await db.page(idKey)
+            if (!page) break
+            for (const group of page) {
+              const id = idx[group.name]
+              group.code =
+                Object.hasOwn(idx, group.name) && /^[1-9]\d{0,14}$/.test(String(id)) ? String(id) : ''
+            }
+            await db.page(idKey, page)
+            w.ready = index + 1
           }
-          await db.page(key, groups)
           j.stage = 'history'
           j.tries = 0
           return commit(1)
@@ -647,6 +743,7 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
               await db.history(g.code, info)
             } else r.cacheHits++
             if (info.series) r.summaries++
+            learn(j, info, g.lots[0])
             const enhanced = g.lots.map((l) => ({
               ...l,
               statsAt: info.statsAt,
@@ -682,7 +779,7 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
         if (w.offset < groups.length) return commit(2)
         if (++w.index < w.number) {
           w.offset = 0
-          j.stage = 'catalog'
+          j.stage = w.index < w.ready ? 'history' : 'catalog'
           return commit(2)
         }
         return await afterHistory()

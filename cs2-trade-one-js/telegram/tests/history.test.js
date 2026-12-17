@@ -127,3 +127,131 @@ test('Отказ истории оставляет лот с причиной. �
   assert.equal(v.history.length + v.found.length, 0)
   assert.match((await r.go('item:1000:raw:0')).text, /истори|продаж/i)
 })
+test('Архив с несколькими страницами использует один индекс. Хвост и незнакомые названия получают очередь', async () => {
+  const parts = [Array.from({ length: 110 }, (_, i) => row(i, 19900))]
+  const r = example(parts)
+  await r.db.init()
+  await r.db.change((s) => {
+    s.watch = [name(109)]
+    return true
+  })
+  const seen = () => new Set(r.calls.filter((x) => /history\/\d/.test(x)))
+  await r.go('scan')
+  await r.flush()
+  assert.equal(r.calls.filter((x) => x.endsWith('/all')).length, 1)
+  assert.equal((await r.db.get()).last.uniqueNames, 110)
+  assert.ok(seen().has('v2/full-history/1109'))
+  await r.go('scan')
+  await r.flush()
+  assert.equal(seen().size, 110)
+  assert.ok((await r.db.get()).last.cacheHits > 0)
+})
+test('Существенное снижение, тёплая история и мой список не закрывают очередь новичкам', async () => {
+  const r = example([Array.from({ length: 140 }, (_, i) => row(i))])
+  r.manifest.format.push('old_price', 'source')
+  for (const l of r.parts[0]) l.push(l[0], 'STEAM')
+  r.parts[0].at(-1)[7] = 50000
+  await scan(r)
+  assert.ok(r.calls.includes('v2/full-history/1139'))
+  assert.ok(r.calls.includes('v2/full-history/1000'))
+  const num = (await r.db.get()).last
+  assert.equal(num.uniqueNames, 140)
+  assert.ok(num.stats >= 40)
+})
+test('Несопоставимые источники и цена ниже диапазона не завышают сценарий. Статистика не заменяет цену лота', async () => {
+  const r = example([[row(0), ['2000', 4900, name(0), 10, 0, 0, ''], row(2)]])
+  r.manifest.format.push('source')
+  r.parts[0][0].push('STEAM')
+  r.parts[0][1].push('STEAM')
+  r.parts[0][2].push('unverified')
+  r.fixtures['v2/full-history/all'].history[name(0)] = 1000
+  const v = await scan(r)
+  assert.equal(v.history.length, 0)
+  assert.equal(v.raw.length, 1)
+  assert.equal(v.raw[0].scenario.otherAsk, 4900)
+})
+test('Конфликт точной заявки в двух частях снимает сигнал без потери соседних ID', async () => {
+  const r = lab([[row(0), row(1)], [row(0, 29900)]])
+  const v = await scan(r)
+  assert.deepEqual(
+    v.found.map((x) => x.id),
+    ['1001']
+  )
+  assert.equal(v.raw[0].conflict, true)
+})
+test('Стресс может быть отрицательным. Точная граница ROI и обе стороны комиссии', () => {
+  const r = example(),
+    h = summarizeHistory(series(r, 1000), 1000, name(0), r.now())
+  const l = { id: '21', key: '1_0', price: 30000, name: name(0), at: r.now(), currency: 'RUB' }
+  const f = { ...defaults, profit: 0, fee: 0 }
+  const v = (gross, price) =>
+    estimate({ ...l, price }, { ...h, median7: gross, median24: gross }, f, r.now(), { reserveBp: 0 })
+  assert.equal(v(33000, 30000).eligible, true)
+  assert.ok(v(33000, 30000).stressDiff < 0)
+  assert.equal(v(33001, 30001).eligible, false)
+  assert.equal(v(33001, 30001).roiPct.toFixed(2), '10.00')
+})
+test('Прежняя пауза, область поиска и пороги переживают обновление, прошлый билет не меняет настройки', async () => {
+  const r = example()
+  await r.db.init()
+  await r.db.change((s) => {
+    delete s.historyCursor
+    s.on = false
+    s.type = 'case'
+    s.watch = [name(0)]
+    s.scope = 'watch'
+    s.f.fee = 900
+    return true
+  })
+  await r.go('/start')
+  await r.worker.run()
+  assert.equal(r.queue.length, 0)
+  await r.go('scan')
+  await r.flush()
+  const state = await r.db.get()
+  assert.deepEqual(
+    [state.on, state.scope, state.type, state.f.fee, state.watch],
+    [false, 'watch', 'case', 900, [name(0)]]
+  )
+  assert.equal((await r.results()).history[0].scenario.fee, 3591)
+})
+test('Смена порогов пересчитывает действующую историю без выдачи старой разницы', async () => {
+  const r = example()
+  await scan(r)
+  await r.go('/set profit 60')
+  assert.equal((await r.results()).history.length, 0)
+  assert.equal((await r.results()).raw.length, 1)
+  await r.go('/set profit 50')
+  assert.equal((await r.results()).history[0].scenario.diff, 5910)
+  assert.match((await r.go('status')).text, /Разных имён · 1/)
+})
+test('Медиана округлена вниз. Ноль RUB не заменяется ценой в другой валюте, отказ без format', () => {
+  const r = example(),
+    x = series(r, 1000, 420, 14)
+  for (let i = 0; i < 7; i++) x.data.history[i][1] = 420.01
+  x.data.history.push(
+    [x.time, 0, 500, 500, ''],
+    [x.time + 1, 90000, 0, 0, ''],
+    [x.time - 604801, 100, 2, 2, '']
+  )
+  const h = summarizeHistory(x, 1000, name(0), r.now())
+  assert.deepEqual([h.n, h.median7, h.partial], [14, 42000, true])
+  delete x.data.format
+  x.data.history = x.data.history.map((row) => row.slice(0, 4))
+  assert.equal(summarizeHistory(x, 1000, name(0), r.now()), null)
+})
+test('У одного имени разные classid. Строгий конкурент учитывается только в том же снимке', async () => {
+  const r = example([[row(0)], [['3000', 34000, name(0), 11, 0, 0, '']]])
+  r.fixtures['v2/full-history/all'].history[name(0)] = 1000
+  const v = await scan(r)
+  assert.equal(v.history[0].scenario.otherAsk, null)
+  const x = example([[row(0)], [['3000', 34000, name(0), 10, 0, 0, '']]])
+  x.fixtures['v2/full-history/all'].history[name(0)] = 1000
+  await x.go('/start')
+  await x.step()
+  x.manifest.time += 1
+  await x.flush()
+  const a = await x.results()
+  assert.equal(a.history.length, 0)
+  assert.ok(a.raw.filter((l) => l.scenario).every((l) => l.scenario.otherAsk == null))
+})

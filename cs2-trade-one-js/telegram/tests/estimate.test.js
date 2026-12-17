@@ -11,6 +11,7 @@ function make(prices = Array(21).fill(420)) {
     time: ts,
     data: {
       id: 39,
+      format: ['timestamp', 'price_rub', 'price_usd', 'price_eur'],
       sales7d: { RUB: prices.length },
       history: prices.map((x, i) => [ts - i * 20000, x, 12, 10])
     }

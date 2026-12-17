@@ -42,10 +42,7 @@ export function summarizeHistory(response, id, name, now) {
     return null
   const fmt = d.format
   const columns = ['timestamp', 'price_rub', 'price_usd', 'price_eur', 'phase']
-  if (
-    fmt != null &&
-    (!Array.isArray(fmt) || ![4, 5].includes(fmt.length) || fmt.some((key, i) => key !== columns[i]))
-  )
+  if (!Array.isArray(fmt) || ![4, 5].includes(fmt.length) || fmt.some((key, i) => key !== columns[i]))
     return null
   // Для старого четырёхколоночного формата допустим только явно заданный порядок в сетевом адаптере.
   const sales = d.sales7d.RUB
@@ -58,7 +55,7 @@ export function summarizeHistory(response, id, name, now) {
   for (const row of d.history) {
     if (
       !Array.isArray(row) ||
-      row.length !== (fmt?.length ?? 4) ||
+      row.length !== fmt.length ||
       (row.length === 5 && row[4] !== '') ||
       !pos(row[0])
     ) {

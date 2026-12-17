@@ -1,5 +1,5 @@
 import { classify, settings, fields, scale } from './rules.js'
-import { views, validTime, pageUrl } from './market.js'
+import { save, views, validTime, pageUrl } from './market.js'
 import { stop, PARTS } from './run.js'
 
 export const validOwner = (id) =>
@@ -26,6 +26,7 @@ const field = (s, k) => fields[k][0] + ' · ' + number(s.f[k] / scale(k)) + ' ' 
 function state(s, now, found) {
   if (s.job && s.job.until <= now) return 'Проверка прервана. Можно повторить.'
   if (!s.job && s.last && !validTime(s.last.at, now) && !s.failed) return 'Данные устарели'
+  if (s.status.startsWith('По истории •')) return 'Свежих оценок · ' + views(s, now).history.length
   if (s.status.startsWith('Свежих находок') && !found.length) return 'Нет свежих находок'
   return s.status
 }
@@ -47,6 +48,7 @@ function status(s, now, found, raw, history) {
       '',
       'Текущая проверка · ' + date(l.started),
       'Снимок · ' + date(l.at) + (l.at && l.at <= now ? ' · ' + age(l.at, now) : ''),
+      'Разных имён · ' + (l.uniqueNames || 0) + '   Запросов · ' + (l.requests || 0),
       'Сводок · ' +
         (l.summaries || 0) +
         '   Из кэша · ' +
@@ -138,6 +140,7 @@ function historyCard(q, f, now) {
     'Оценка по прошлым продажам. Покупатель не подтверждён.',
     'Лот · ' + date(q.at) + ' по Самаре · ' + age(q.at, now),
     'История · ' + date(h.at) + ' по Самаре · ' + q.key,
+    'Источник · Market.CSGO' + (q.source ? ' / ' + q.source : ''),
     q.tradableAt
       ? 'Ограничение до ' + date(q.tradableAt) + ' по Самаре.'
       : 'Срок перепродажи неизвестен.'
@@ -387,7 +390,9 @@ function apply(b, key, value, extra, arg, now) {
   } else throw Error('Проверьте параметры команды')
   b.job = null
   b.request = null
-  b.lots = []
+  // Пересчёт по сохранённым первичным данным, без переноса прежнего результата.
+  b.lots = key === 'set' ? b.lots.filter((l) => l.series) : []
+  save(b, [], now)
   b.coverage = null
   b.rotation = null
   b.elapsed = 0

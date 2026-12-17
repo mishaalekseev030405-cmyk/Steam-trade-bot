@@ -117,6 +117,7 @@ export function select(rows, m, part, s, now) {
   const watch = s.scope === 'watch' ? new Set(s.watch) : null
   const ids = new Map(),
     lots = [],
+    below = [],
     reasons = {}
   const skip = (k) => {
     reasons[k] = (reasons[k] || 0) + 1
@@ -157,7 +158,7 @@ export function select(rows, m, part, s, now) {
         skip('Вне списка')
         continue
       }
-      if (price < s.f.min || price > s.f.max || price + s.f.buyCost > s.f.limit) {
+      if (price > s.f.max || price + s.f.buyCost > s.f.limit) {
         skip('Цена или бюджет')
         continue
       }
@@ -193,7 +194,18 @@ export function select(rows, m, part, s, now) {
         skip('Запрет перепродажи')
         continue
       }
-      lots.push({
+      const source = row[fields.source] ?? null
+      if (fields.source != null && !['STEAM', 'ALFASKIN'].includes(source)) {
+        skip('Неизвестный источник')
+        continue
+      }
+      const previous = row[fields.old_price]
+      const low = price < s.f.min
+      if (low) skip('Цена или бюджет')
+      const target = low ? below : lots
+      target.push({
+        source,
+        previous: Number.isSafeInteger(previous) && previous > 0 ? previous : null,
         id,
         name,
         price,
@@ -210,7 +222,13 @@ export function select(rows, m, part, s, now) {
       skip('Повреждённая строка')
     }
   }
-  return { lots, ids, reasons, bad: (reasons['Повреждённая строка'] || 0) + (reasons['Повтор ID'] || 0) }
+  return {
+    lots,
+    below,
+    ids,
+    reasons,
+    bad: (reasons['Повреждённая строка'] || 0) + (reasons['Повтор ID'] || 0)
+  }
 }
 // В реальном orders/RUB поле price относится к имени. Эти сведения существуют
 // только для справки. Точный расчёт допускает отдельную однозначную пару class_instance.
@@ -307,7 +325,12 @@ export function detail(l, s, now) {
   }
   if (!copy.series) return { ...copy, ok: false, reason: reason + '. Нет пригодной истории продаж' }
   const otherAsk =
-    copy.rival && copy.rival.id !== copy.id && copy.rival.at === copy.at ? copy.rival.price : null
+    copy.rival &&
+    copy.rival.id !== copy.id &&
+    copy.rival.at === copy.at &&
+    (copy.rival.snapshot ?? null) === (copy.snapshot ?? null)
+      ? copy.rival.price
+      : null
   const scenario = estimate(copy, copy.series, s.f, now, { otherAsk })
   if (!scenario.eligible)
     return { ...copy, ok: false, scenario, reason: reason + '. ' + scenario.reason }

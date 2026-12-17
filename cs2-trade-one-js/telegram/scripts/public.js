@@ -1,46 +1,54 @@
-// Явно запускаемый локальный замер. В tgcloud/ этот модуль не загружается.
+// Локальный короткий цикл на тех же задачах, что в облаке. В отчёт идут только
+// агрегаты и публичные поля контрольных лотов, без cookie и идентификаторов продавцов.
 import { setTimeout as wait } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { memory } from '../tests/lab.js'
-import { engine, storage, initial, PARTS } from '../tgcloud/lib/run.js'
-import {
-  views,
-  select,
-  manifest,
-  orders,
-  catalog,
-  read,
-  validTime,
-  sales,
-  MAX_BYTES
-} from '../tgcloud/lib/market.js'
-import { parseAmount } from '../tgcloud/lib/rules.js'
-
+import { engine, storage, PARTS } from '../tgcloud/lib/run.js'
+import { detail, views, manifest, orders, catalog, validTime, MAX_BYTES } from '../tgcloud/lib/market.js'
 const cycle = process.argv.includes('--cycle')
 const started = Date.now(),
   queue = [],
   log = [],
-  samples = [],
-  indexes = new Map()
-let lastRequest = 0,
+  indexes = new Map(),
+  sampleRows = new Map()
+const info = new Map(),
+  batches = new Map(),
+  sources = new Map(),
+  formats = new Set(),
+  problems = []
+let previous = 0,
   index,
   history,
   orderData,
-  blockedUntil = 0
-const positions = new Set()
+  blockedUntil = 0,
+  peakBytes = 0,
+  historySizes = [],
+  zeroRub = 0,
+  unsorted = 0
+let historyRows = 0,
+  truncated = 0,
+  gaps = 0,
+  weeklyDiff = 0,
+  phaseRows = 0
 const iso = (n) => (n ? new Date(n).toISOString() : null)
 const net = async (url, opt) => {
   assert.equal(opt.method, 'GET')
   assert.equal(opt.redirect, 'error')
   if (blockedUntil > Date.now()) throw Error('Источник попросил подождать')
-  await wait(Math.max(0, lastRequest + 350 - Date.now()))
-  lastRequest = Date.now()
+  await wait(Math.max(0, previous + 350 - Date.now()))
+  previous = Date.now()
   const res = await fetch(url, { ...opt, signal: AbortSignal.timeout(20000) })
-  const key = url.split('/api/')[1].slice(0, -5)
-  const record = { path: key, status: res.status }
+  const key = url.split('/api/')[1].slice(0, -5),
+    record = { path: key, status: res.status }
   log.push(record)
   if (!res.ok) {
-    if (res.status === 429 || res.headers.has('retry-after')) blockedUntil = Date.now() + 300000
+    if (res.status === 429 || res.headers.has('retry-after')) {
+      const val = res.headers.get('retry-after')
+      blockedUntil =
+        val && /^\d+$/.test(val)
+          ? Date.now() + Number(val) * 1000
+          : Date.parse(val) || Date.now() + 300000
+    }
     return res
   }
   assert.equal(res.url, url)
@@ -51,7 +59,7 @@ const net = async (url, opt) => {
   record.sourceUTC = iso(data.time * 1000)
   if (key === manifest) {
     index = data
-    const signature = data.items.slice().sort().join(',')
+    const signature = data.items.slice().sort().join(',') + data.time
     if (!indexes.has(signature))
       indexes.set(signature, { time: record.sourceUTC, files: data.items.length, read: [] })
   } else if (key === orders) orderData = data
@@ -60,51 +68,66 @@ const net = async (url, opt) => {
     assert.ok(Array.isArray(data))
     const pos = index.items.indexOf(key.split('/')[1] + '.json')
     assert.ok(pos >= 0)
-    positions.add(pos)
-    indexes.get(index.items.slice().sort().join(',')).read.push(pos + 1)
+    indexes.get(index.items.slice().sort().join(',') + index.time).read.push(pos + 1)
     record.rows = data.length
-    if (!samples.length) {
-      const rows = select(data, index, pos, initial(), Date.now())
-      // Независимое чтение первых шести полей первичной таблицы котировок.
-      assert.deepEqual(index.format.slice(0, 6), [
-        'price',
-        'id',
-        'market_hash_name',
-        'classid',
-        'instanceid',
-        'real_instance'
-      ])
-      const wanted = ['Prisma Case', 'Clutch Case', 'UMP-45 | Urban DDPAT (Field-Tested)']
-      for (const nm of [...wanted, ...new Set(rows.lots.map((x) => x.name))]) {
-        const lot = rows.lots.filter((x) => x.name === nm).sort((a, b) => a.price - b.price)[0]
-        if (!lot || samples.some((s) => s.name === nm)) continue
-        const i = data.findIndex((x) => String(x[1]) === lot.id)
-        const raw = data[i].slice(0, 6)
-        assert.equal(String(raw[3]) + '_' + raw[4], lot.key)
-        assert.equal(raw[2], lot.name)
-        assert.equal(Number(raw[0]), lot.price)
-        samples.push({
-          file: key,
-          row: i + 1,
-          sourceUTC: iso(index.time * 1000),
-          raw,
-          name: nm,
-          id: lot.id,
-          priceKop: lot.price,
-          priceRUB: (lot.price / 100).toFixed(2)
-        })
-        if (samples.length === 3) break
+    assert.deepEqual(index.format.slice(0, 6), [
+      'price',
+      'id',
+      'market_hash_name',
+      'classid',
+      'instanceid',
+      'real_instance'
+    ])
+    for (const [i, row] of data.entries()) {
+      const source = row[index.format.indexOf('source')]
+      sources.set(source, (sources.get(source) || 0) + 1)
+      if (row[0] >= 5000 && row[0] <= 50000)
+        sampleRows.set(key.split('/')[1] + '_' + row[1], { row: i + 1, primary: row.slice(0, 6) })
+    }
+  } else {
+    const d = data.data,
+      h = d?.history
+    if (Array.isArray(h)) {
+      formats.add(JSON.stringify(d.format))
+      historySizes.push(h.length)
+      if (h.length === 6000) truncated++
+      historyRows += h.length
+      let n = 0
+      for (const [i, x] of h.entries()) {
+        if (x[0] > data.time - 604800 && x[0] <= data.time) n++
+        if (i && x[0] > h[i - 1][0]) unsorted++
+        if (x[1] === 0) zeroRub++
+        if (x[1] == null || x.length !== d.format?.length) gaps++
+        if (x[4]) phaseRows++
       }
+      if (d.sales7d?.RUB !== n) weeklyDiff++
     }
   }
-  record.ms = Date.now() - lastRequest
+  record.ms = Date.now() - previous
   return { ok: true, url: res.url, headers: res.headers, json: async () => data }
 }
-const db = storage(memory(), 'test'),
-  now = () => Date.now()
+const kv = memory(),
+  set = kv.set,
+  swap = kv.compareAndSwap
+function measure(v) {
+  peakBytes = Math.max(peakBytes, Buffer.byteLength(JSON.stringify(v)))
+}
+kv.set = async (k, v) => {
+  measure(v)
+  if (k.includes('/sales/')) info.set(v.name, v)
+  if (Array.isArray(v) && v[0]?.lots && v[0].code !== undefined) {
+    for (const group of v) for (const l of group.lots) batches.set(l.id, l)
+  }
+  return set.call(kv, k, v)
+}
+kv.compareAndSwap = async (k, a, v) => {
+  measure(v)
+  return swap.call(kv, k, a, v)
+}
+const db = storage(kv, 'test')
 const env = {
   db,
-  now,
+  now: Date.now,
   fetcher: net,
   partsPerRun: cycle ? PARTS : 1,
   enqueue: async (_, input, options) => queue.push({ input, delay: options.delay })
@@ -120,40 +143,61 @@ while (queue.length) {
 }
 const finished = Date.now(),
   s = await db.get()
-const { raw, found } = views(s, finished)
-const end = log.length
-const problems = []
+const { raw, found, history: estimates } = views(s, finished)
 if (
   s.last?.parts !== (cycle ? Math.min(PARTS, index?.items?.length) : 1) ||
   !validTime(s.last?.at, finished)
 )
   problems.push('Нет ожидаемого количества свежих частей')
 if (!orderData || !validTime(s.last?.quotes, finished)) problems.push('Заявки отсутствуют или устарели')
-if (samples.length < 3) problems.push('Недостаточно реальных лотов')
-if (!problems.length && !blockedUntil) {
-  try {
-    history ??= (await read(net, catalog)).history
-    for (const sample of samples) {
-      const q = orderData.items.find((x) => x.market_hash_name === sample.name)
-      if (q)
-        sample.byName = {
-          priceKop: parseAmount(q.price),
-          volume: q.volume,
-          sourceUTC: iso(orderData.time * 1000)
-        }
-      const code = history[sample.name]
-      const stats = sales(await read(net, 'v2/full-history/' + code), code)
-      sample.history = {
-        code,
-        sourceUTC: iso(stats.statsAt),
-        sales7d: stats.sales,
-        fresh: validTime(stats.statsAt, Date.now(), 10800000)
-      }
-    }
-  } catch (e) {
-    problems.push(e.message)
-  }
+if (!history || !info.size) problems.push('Нет обработанной истории')
+const near = []
+for (const l of batches.values()) {
+  const stats = info.get(l.name)
+  if (!stats) continue
+  const q = detail(
+    { ...l, series: stats.series, statsAt: stats.statsAt, sales: stats.sales },
+    s,
+    finished
+  )
+  if (q && !q.ok && !q.scenario?.eligible && q.scenario?.gross) near.push(q)
 }
+const unique = new Set()
+const samples = [...found, ...estimates, ...near.sort((a, b) => b.scenario.diff - a.scenario.diff)]
+  .filter((l) => {
+    if (unique.has(l.name)) return false
+    unique.add(l.name)
+    return true
+  })
+  .slice(0, 3)
+  .map((l) => {
+    const source = sampleRows.get(l.file + '_' + l.id)
+    assert.ok(source)
+    const p = source.primary
+    assert.equal(p[0], l.price)
+    assert.equal(p[2], l.name)
+    assert.equal(String(p[3]) + '_' + p[4], l.key)
+    assert.equal(String(history[l.name]), info.get(l.name).code)
+    return {
+      kind: l.ok ? 'bid' : l.scenario.eligible ? 'history' : 'near',
+      name: l.name,
+      file: l.file,
+      row: source.row,
+      primary: source.primary,
+      id: l.id,
+      source: l.source,
+      snapshotUTC: iso(l.at),
+      priceKop: l.price,
+      sales7d: l.sales,
+      statsUTC: iso(l.statsAt),
+      historyId: info.get(l.name).code,
+      summary: l.series,
+      rival: l.rival ?? null,
+      scenario: l.scenario ?? null,
+      exact: l.ok ? { bid: l.bid, profit: l.profit } : null
+    }
+  })
+const sizes = log.filter((x) => x.rows).map((x) => x.bytes)
 console.log(
   JSON.stringify(
     {
@@ -161,20 +205,34 @@ console.log(
       finished: iso(finished),
       elapsedMs: finished - started,
       tasks,
-      requests: end,
-      parts: [...indexes.values()],
-      positions: positions.size,
+      requests: log.length,
+      bytes: log.reduce((n, r) => n + (r.bytes || 0), 0),
+      peakKVBytes: peakBytes,
+      files: [...indexes.values()],
+      offerFields: index?.format,
+      sources: Object.fromEntries(sources),
+      offerSizes: [Math.min(...sizes), Math.max(...sizes)],
       orderFields: orderData ? [...new Set(Object.values(orderData.items).flatMap(Object.keys))] : [],
       orderCount: orderData ? Object.keys(orderData.items).length : 0,
+      orderBytes: log.filter((r) => r.path === orders).at(-1)?.bytes,
       historyEntries: Object.keys(history || {}).length,
+      historyFields: [...formats].map((x) => JSON.parse(x)),
+      historyRows,
+      historySizes: [Math.min(...historySizes), Math.max(...historySizes)],
+      truncated,
+      zeroRub,
+      gaps,
+      phaseRows,
+      unsorted,
+      weeklyDiff,
       status: s.status,
       errors: s.failed,
       counts: s.last,
       found: found.length,
+      estimates: estimates.length,
       raw: raw.length,
+      pricedRejected: near.length,
       samples,
-      scan: log.slice(0, end),
-      extraChecks: log.slice(end),
       problems
     },
     null,
