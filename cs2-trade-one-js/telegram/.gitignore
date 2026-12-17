@@ -1,0 +1,7 @@
+.private/
+.tgcloud/
+.env*
+node_modules/
+*.log
+*.zip
+coverage/

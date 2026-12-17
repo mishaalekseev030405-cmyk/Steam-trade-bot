@@ -1,0 +1,25 @@
+{
+  "name": "cs2-personal-telegram",
+  "description": "CS2 Trade One. Личный поиск для Telegram Serverless",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --import ./tests/offline.js --test --test-reporter=spec tests/*.test.js",
+    "test:market": "node scripts/public.js",
+    "check": "node --experimental-vm-modules --disable-warning=ExperimentalWarning scripts/check.js",
+    "owner": "node owner.js",
+    "connect": "node scripts/connect.js",
+    "pack": "node scripts/pack.js",
+    "status": "node scripts/connect.js --status",
+    "test:rotation": "node scripts/rotation.js",
+    "coverage": "node --import ./tests/offline.js --experimental-test-coverage --test-coverage-include=\"tgcloud/**/*.js\" --test --test-reporter=spec tests/*.test.js"
+  },
+  "devDependencies": {
+    "@tgcloud/cli": "0.3.0",
+    "fflate": "0.8.4"
+  }
+}

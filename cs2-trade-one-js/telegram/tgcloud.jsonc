@@ -1,0 +1,3 @@
+{
+  "schedules": { "market-scan": { "task": "scan", "cron": "*/5 * * * *" } }
+}

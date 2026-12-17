@@ -1,0 +1,562 @@
+{
+  "started": "2026-12-17T08:25:58.018Z",
+  "finished": "2026-12-17T08:27:07.376Z",
+  "elapsedMs": 69358,
+  "tasks": 24,
+  "requests": 53,
+  "parts": [
+    {
+      "time": "2026-12-17T08:24:55.000Z",
+      "files": 115,
+      "read": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12
+      ]
+    }
+  ],
+  "positions": 12,
+  "orderFields": [
+    "market_hash_name",
+    "price",
+    "volume"
+  ],
+  "orderCount": 26157,
+  "historyEntries": 30106,
+  "status": "Заявки только по имени • нет точной привязки",
+  "errors": "",
+  "counts": {
+    "time": 1797495995598,
+    "at": 1797495895000,
+    "part": 11,
+    "total": 115,
+    "count": 120000,
+    "filtered": 12208,
+    "matched": 0,
+    "exact": 0,
+    "active": 26153,
+    "invalid": 4,
+    "stats": 25,
+    "statsErrors": 0,
+    "quotes": 1797495940000,
+    "parts": 12,
+    "bad": 0,
+    "reasons": {
+      "Цена или бюджет": 101892,
+      "Износ, фаза или экземпляр": 80,
+      "Тип или особый вариант": 5820,
+      "Нет точной заявки": 12208
+    },
+    "errors": [],
+    "started": 1797495958022,
+    "attempts": 12,
+    "orderNote": "Заявки только по имени • нет точной привязки",
+    "candidates": 0
+  },
+  "found": 0,
+  "raw": 30,
+  "samples": [
+    {
+      "file": "full-export/17974958983444",
+      "row": 5732,
+      "sourceUTC": "2026-12-17T08:24:55.000Z",
+      "raw": [
+        5600,
+        4804773798,
+        "UMP-45 | Urban DDPAT (Field-Tested)",
+        5633105971,
+        302028390,
+        302028390
+      ],
+      "name": "UMP-45 | Urban DDPAT (Field-Tested)",
+      "id": "4804773798",
+      "priceKop": 5600,
+      "priceRUB": "56.00",
+      "byName": {
+        "priceKop": 51,
+        "volume": 37,
+        "sourceUTC": "2026-12-17T08:25:40.000Z"
+      },
+      "history": {
+        "code": 19,
+        "sourceUTC": "2026-12-17T08:21:37.000Z",
+        "sales7d": 235,
+        "fresh": true
+      }
+    },
+    {
+      "file": "full-export/17974958983444",
+      "row": 7908,
+      "sourceUTC": "2026-12-17T08:24:55.000Z",
+      "raw": [
+        5000,
+        5581113268,
+        "SCAR-20 | Sand Mesh (Battle-Scarred)",
+        4968740291,
+        302028390,
+        302028390
+      ],
+      "name": "SCAR-20 | Sand Mesh (Battle-Scarred)",
+      "id": "5581113268",
+      "priceKop": 5000,
+      "priceRUB": "50.00",
+      "byName": {
+        "priceKop": 26,
+        "volume": 50,
+        "sourceUTC": "2026-12-17T08:25:40.000Z"
+      },
+      "history": {
+        "code": 16829,
+        "sourceUTC": "2026-12-17T07:27:38.000Z",
+        "sales7d": 16,
+        "fresh": true
+      }
+    },
+    {
+      "file": "full-export/17974958983444",
+      "row": 318,
+      "sourceUTC": "2026-12-17T08:24:55.000Z",
+      "raw": [
+        9900,
+        509295385,
+        "SCAR-20 | Sand Mesh (Field-Tested)",
+        310776672,
+        302028390,
+        302028390
+      ],
+      "name": "SCAR-20 | Sand Mesh (Field-Tested)",
+      "id": "509295385",
+      "priceKop": 9900,
+      "priceRUB": "99.00",
+      "byName": {
+        "priceKop": 41,
+        "volume": 1,
+        "sourceUTC": "2026-12-17T08:25:40.000Z"
+      },
+      "history": {
+        "code": 939,
+        "sourceUTC": "2026-12-17T08:22:09.000Z",
+        "sales7d": 87,
+        "fresh": true
+      }
+    }
+  ],
+  "scan": [
+    {
+      "path": "full-export/RUB",
+      "status": 200,
+      "bytes": 2822,
+      "sourceUTC": "2026-12-17T08:24:55.000Z",
+      "ms": 366
+    },
+    {
+      "path": "full-export/17974958983444",
+      "status": 200,
+      "bytes": 2224815,
+      "sourceUTC": null,
+      "rows": 10000,
+      "ms": 562
+    },
+    {
+      "path": "v2/prices/orders/RUB",
+      "status": 200,
+      "bytes": 2364563,
+      "sourceUTC": "2026-12-17T08:25:05.000Z",
+      "ms": 177
+    },
+    {
+      "path": "full-export/RUB",
+      "status": 200,
+      "bytes": 2822,
+      "sourceUTC": "2026-12-17T08:24:55.000Z",
+      "ms": 58
+    },
+    {
+      "path": "full-export/17974958990148",
+      "status": 200,
+      "bytes": 2280472,
+      "sourceUTC": null,
+      "rows": 10000,
+      "ms": 276
+    },
+    {
+      "path": "full-export/RUB",
+      "status": 200,
+      "bytes": 2822,
+      "sourceUTC": "2026-12-17T08:24:55.000Z",
+      "ms": 55
+    },
+    {
+      "path": "full-export/17974958992306",
+      "status": 200,
+      "bytes": 2514750,
+      "sourceUTC": null,
+      "rows": 10000,
+      "ms": 337
+    },
+    {
+      "path": "full-export/RUB",
+      "status": 200,
+      "bytes": 2822,
+      "sourceUTC": "2026-12-17T08:24:55.000Z",
+      "ms": 96
+    },
+    {
+      "path": "full-export/17974958994518",
+      "status": 200,
+      "bytes": 2058197,
+      "sourceUTC": null,
+      "rows": 10000,
+      "ms": 719
+    },
+    {
+      "path": "full-export/RUB",
+      "status": 200,
+      "bytes": 2822,
+      "sourceUTC": "2026-12-17T08:24:55.000Z",
+      "ms": 386
+    },
+    {
+      "path": "full-export/17974958996253",
+      "status": 200,
+      "bytes": 1955807,
+      "sourceUTC": null,
+      "rows": 10000,
+      "ms": 1439
+    },
+    {
+      "path": "full-export/RUB",
+      "status": 200,
+      "bytes": 2822,
+      "sourceUTC": "2026-12-17T08:24:55.000Z",
+      "ms": 266
+    },
+    {
+      "path": "full-export/17974958997622",
+      "status": 200,
+      "bytes": 2090738,
+      "sourceUTC": null,
+      "rows": 10000,
+      "ms": 764
+    },
+    {
+      "path": "full-export/RUB",
+      "status": 200,
+      "bytes": 2822,
+      "sourceUTC": "2026-12-17T08:24:55.000Z",
+      "ms": 48
+    },
+    {
+      "path": "full-export/17974958999077",
+      "status": 200,
+      "bytes": 2237560,
+      "sourceUTC": null,
+      "rows": 10000,
+      "ms": 597
+    },
+    {
+      "path": "full-export/RUB",
+      "status": 200,
+      "bytes": 2822,
+      "sourceUTC": "2026-12-17T08:24:55.000Z",
+      "ms": 96
+    },
+    {
+      "path": "full-export/17974959000771",
+      "status": 200,
+      "bytes": 2182569,
+      "sourceUTC": null,
+      "rows": 10000,
+      "ms": 837
+    },
+    {
+      "path": "full-export/RUB",
+      "status": 200,
+      "bytes": 2822,
+      "sourceUTC": "2026-12-17T08:24:55.000Z",
+      "ms": 52
+    },
+    {
+      "path": "full-export/17974959002449",
+      "status": 200,
+      "bytes": 2397445,
+      "sourceUTC": null,
+      "rows": 10000,
+      "ms": 303
+    },
+    {
+      "path": "full-export/RUB",
+      "status": 200,
+      "bytes": 2822,
+      "sourceUTC": "2026-12-17T08:24:55.000Z",
+      "ms": 125
+    },
+    {
+      "path": "full-export/17974959004390",
+      "status": 200,
+      "bytes": 2232399,
+      "sourceUTC": null,
+      "rows": 10000,
+      "ms": 521
+    },
+    {
+      "path": "full-export/RUB",
+      "status": 200,
+      "bytes": 2822,
+      "sourceUTC": "2026-12-17T08:24:55.000Z",
+      "ms": 194
+    },
+    {
+      "path": "full-export/17974959006237",
+      "status": 200,
+      "bytes": 2494238,
+      "sourceUTC": null,
+      "rows": 10000,
+      "ms": 2709
+    },
+    {
+      "path": "full-export/RUB",
+      "status": 200,
+      "bytes": 2822,
+      "sourceUTC": "2026-12-17T08:24:55.000Z",
+      "ms": 61
+    },
+    {
+      "path": "full-export/17974959008405",
+      "status": 200,
+      "bytes": 2458174,
+      "sourceUTC": null,
+      "rows": 10000,
+      "ms": 302
+    },
+    {
+      "path": "v2/prices/orders/RUB",
+      "status": 200,
+      "bytes": 2364381,
+      "sourceUTC": "2026-12-17T08:25:40.000Z",
+      "ms": 159
+    },
+    {
+      "path": "v2/full-history/all",
+      "status": 200,
+      "bytes": 1501952,
+      "sourceUTC": null,
+      "ms": 1376
+    },
+    {
+      "path": "v2/full-history/115679",
+      "status": 200,
+      "bytes": 160835,
+      "sourceUTC": "2026-12-17T07:37:22.000Z",
+      "ms": 88
+    },
+    {
+      "path": "v2/full-history/690030",
+      "status": 200,
+      "bytes": 142886,
+      "sourceUTC": "2026-12-17T07:48:29.000Z",
+      "ms": 101
+    },
+    {
+      "path": "v2/full-history/36829",
+      "status": 200,
+      "bytes": 200794,
+      "sourceUTC": "2026-12-17T07:28:55.000Z",
+      "ms": 880
+    },
+    {
+      "path": "v2/full-history/38199",
+      "status": 200,
+      "bytes": 200946,
+      "sourceUTC": "2026-12-17T07:29:11.000Z",
+      "ms": 192
+    },
+    {
+      "path": "v2/full-history/50119",
+      "status": 200,
+      "bytes": 140429,
+      "sourceUTC": "2026-12-17T07:30:02.000Z",
+      "ms": 314
+    },
+    {
+      "path": "v2/full-history/65854",
+      "status": 200,
+      "bytes": 199341,
+      "sourceUTC": "2026-12-17T07:31:24.000Z",
+      "ms": 61
+    },
+    {
+      "path": "v2/full-history/844504",
+      "status": 200,
+      "bytes": 31874,
+      "sourceUTC": "2026-12-17T07:50:08.000Z",
+      "ms": 49
+    },
+    {
+      "path": "v2/full-history/96014",
+      "status": 200,
+      "bytes": 198117,
+      "sourceUTC": "2026-12-17T07:35:24.000Z",
+      "ms": 388
+    },
+    {
+      "path": "v2/full-history/45349",
+      "status": 200,
+      "bytes": 193480,
+      "sourceUTC": "2026-12-17T07:29:43.000Z",
+      "ms": 547
+    },
+    {
+      "path": "v2/full-history/115709",
+      "status": 200,
+      "bytes": 54992,
+      "sourceUTC": "2026-12-17T07:37:22.000Z",
+      "ms": 50
+    },
+    {
+      "path": "v2/full-history/4764",
+      "status": 200,
+      "bytes": 195575,
+      "sourceUTC": "2026-12-17T08:23:02.000Z",
+      "ms": 95
+    },
+    {
+      "path": "v2/full-history/46279",
+      "status": 200,
+      "bytes": 194994,
+      "sourceUTC": "2026-12-17T07:29:52.000Z",
+      "ms": 191
+    },
+    {
+      "path": "v2/full-history/2714",
+      "status": 200,
+      "bytes": 196089,
+      "sourceUTC": "2026-12-17T08:22:39.000Z",
+      "ms": 206
+    },
+    {
+      "path": "v2/full-history/15299",
+      "status": 200,
+      "bytes": 196708,
+      "sourceUTC": "2026-12-17T07:27:25.000Z",
+      "ms": 89
+    },
+    {
+      "path": "v2/full-history/2814",
+      "status": 200,
+      "bytes": 196186,
+      "sourceUTC": "2026-12-17T08:22:41.000Z",
+      "ms": 116
+    },
+    {
+      "path": "v2/full-history/9414",
+      "status": 200,
+      "bytes": 196664,
+      "sourceUTC": "2026-12-17T08:24:32.000Z",
+      "ms": 149
+    },
+    {
+      "path": "v2/full-history/2334",
+      "status": 200,
+      "bytes": 195573,
+      "sourceUTC": "2026-12-17T08:22:30.000Z",
+      "ms": 92
+    },
+    {
+      "path": "v2/full-history/9469",
+      "status": 200,
+      "bytes": 195640,
+      "sourceUTC": "2026-12-17T08:24:34.000Z",
+      "ms": 94
+    },
+    {
+      "path": "v2/full-history/9504",
+      "status": 200,
+      "bytes": 196063,
+      "sourceUTC": "2026-12-17T08:24:35.000Z",
+      "ms": 92
+    },
+    {
+      "path": "v2/full-history/14094",
+      "status": 200,
+      "bytes": 195991,
+      "sourceUTC": "2026-12-17T07:26:56.000Z",
+      "ms": 91
+    },
+    {
+      "path": "v2/full-history/all",
+      "status": 200,
+      "bytes": 1501952,
+      "sourceUTC": null,
+      "ms": 258
+    },
+    {
+      "path": "v2/full-history/36254",
+      "status": 200,
+      "bytes": 194692,
+      "sourceUTC": "2026-12-17T07:28:50.000Z",
+      "ms": 88
+    },
+    {
+      "path": "v2/full-history/3704",
+      "status": 200,
+      "bytes": 195568,
+      "sourceUTC": "2026-12-17T08:22:48.000Z",
+      "ms": 328
+    },
+    {
+      "path": "v2/full-history/4559",
+      "status": 200,
+      "bytes": 195615,
+      "sourceUTC": "2026-12-17T08:22:58.000Z",
+      "ms": 55
+    },
+    {
+      "path": "v2/full-history/15274",
+      "status": 200,
+      "bytes": 198743,
+      "sourceUTC": "2026-12-17T07:27:24.000Z",
+      "ms": 236
+    },
+    {
+      "path": "v2/full-history/9254",
+      "status": 200,
+      "bytes": 196904,
+      "sourceUTC": "2026-12-17T08:24:26.000Z",
+      "ms": 90
+    }
+  ],
+  "extraChecks": [
+    {
+      "path": "v2/full-history/19",
+      "status": 200,
+      "bytes": 196311,
+      "sourceUTC": "2026-12-17T08:21:37.000Z",
+      "ms": 98
+    },
+    {
+      "path": "v2/full-history/16829",
+      "status": 200,
+      "bytes": 194895,
+      "sourceUTC": "2026-12-17T07:27:38.000Z",
+      "ms": 172
+    },
+    {
+      "path": "v2/full-history/939",
+      "status": 200,
+      "bytes": 195555,
+      "sourceUTC": "2026-12-17T08:22:09.000Z",
+      "ms": 96
+    }
+  ],
+  "problems": []
+}

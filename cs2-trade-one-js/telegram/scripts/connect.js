@@ -1,0 +1,91 @@
+import { spawnSync } from 'node:child_process'
+import { resolve, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { ask, enterID, prepare, root, privateDir } from '../owner.js'
+
+const emptyError =
+  'Не подтверждено пустое приложение без кода и расписаний. Загрузка отменена. Используйте нового бота.'
+const synced = (tasks) => !/another environment|NOT RUNNING HERE|OUT OF SYNC/i.test(tasks)
+export function preflight(snapshot, status, tasks) {
+  const app = status.match(/^Linked to (app\d+) \(saved\)\s*$/m)?.[1]
+  const revision = snapshot.match(/Snapshot updated — 0 modules \(revision (\d+)\)/)?.[1]
+  if (
+    !app ||
+    !revision ||
+    status.match(/^Local revision: (\d+)/m)?.[1] !== revision ||
+    /Modified:|Deleted locally|Warning:|static|^[ \t]*[~-] /im.test(status) ||
+    !synced(status) ||
+    !/^\s*\+ market-scan\s+\*\/5 \* \* \* \*\s+scan\s*$/m.test(status) ||
+    !/pending 0\s+running 0\s+Schedules\s+\(none\)/.test(tasks) ||
+    !synced(tasks)
+  )
+    throw Error(emptyError)
+  return app
+}
+export function verified(tasks) {
+  const match = tasks.match(/market-scan\s+\*\/5 \* \* \* \*\s+scan\s+next: (.*?\d\d:\d\d UTC)/)
+  if (!match || !synced(tasks))
+    throw Error('Код мог загрузиться, но активное расписание не подтверждено. Выполните npm run status.')
+  return match[1]
+}
+export async function deploy(run, confirm) {
+  run('login')
+  const check = () => preflight(run('fetch'), run('status'), run('tasks'))
+  const app = check()
+  if ((await confirm(app)) !== app) throw Error('Подключение отменено до загрузки.')
+  if (check() !== app) throw Error('Привязка изменилась. Загрузка отменена.')
+  run('push')
+  return verified(run('tasks'))
+}
+function run(cmd) {
+  const cli = join(root, 'node_modules', '@tgcloud', 'cli', 'bin', 'tgcloud.js')
+  const interactive = cmd === 'login'
+  const res = spawnSync(process.execPath, [cli, cmd], {
+    cwd: privateDir,
+    encoding: 'utf8',
+    stdio: interactive ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' }
+  })
+  if (res.status !== 0)
+    throw Error(
+      'Команда tgcloud ' +
+        cmd +
+        ' не завершена. Проверьте подключение и доступ Serverless. При ошибке push сначала выполните npm run status.'
+    )
+  return interactive ? '' : res.stdout + '\n' + res.stderr
+}
+async function main() {
+  if (Object.keys(process.env).some((k) => /^(TGCLOUD_|TG_CLOUD_)/i.test(k) && process.env[k]))
+    throw Error('Для запуска нужен терминал без переменных TGCLOUD_* и TG_CLOUD_*.')
+  if (!process.stdin.isTTY || !process.stdout.isTTY)
+    throw Error('Откройте команду в интерактивном терминале.')
+  if (process.argv.includes('--status')) {
+    const status = run('status')
+    if (!/Webhook: in sync/.test(status))
+      console.warn('Привязка обработчиков не подтверждена. Проверьте Serverless в BotFather.')
+    console.log('Следующий запуск по данным Telegram — ' + verified(run('tasks')))
+    return
+  }
+  const id = await enterID()
+  const repeat = await ask('Повторите числовой ID владельца для проверки > ')
+  if (id !== repeat) throw Error('ID не совпадают. Запустите подключение ещё раз.')
+  prepare(id)
+  console.log(
+    'Откроется защищённый ввод официального CLI. Используйте CLI Access нового бота в BotFather.'
+  )
+  const next = await deploy(run, (app) =>
+    ask('Сверьте с BotFather. Для загрузки в пустое приложение ' + app + ' введите ' + app + ' > ')
+  )
+  console.log(
+    'Расписание активно. Следующее выполнение — ' + next + '. Откройте чат и отправьте /start.'
+  )
+  const status = run('status')
+  if (!/Webhook: in sync/.test(status))
+    console.warn('Привязка обработчиков не подтверждена. Проверьте Serverless в BotFather.')
+}
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((e) => {
+    console.error(e.message)
+    process.exitCode = 1
+  })
+}
