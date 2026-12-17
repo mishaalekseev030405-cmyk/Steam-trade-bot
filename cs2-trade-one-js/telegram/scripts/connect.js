@@ -7,16 +7,24 @@ const emptyError =
   'Не подтверждено пустое приложение без кода и расписаний. Загрузка отменена. Используйте нового бота.'
 const synced = (tasks) => !/another environment|NOT RUNNING HERE|OUT OF SYNC/i.test(tasks)
 export function preflight(snapshot, status, tasks) {
+  // ora печатает эту строку в stderr при запуске CLI через pipe.
+  tasks = tasks.replace(/^- Checking tasks\.\.\.\r?$/gm, '')
   const app = status.match(/^Linked to (app\d+) \(saved\)\s*$/m)?.[1]
   const revision = snapshot.match(/Snapshot updated — 0 modules \(revision (\d+)\)/)?.[1]
   if (
     !app ||
+    (status.match(/^Linked to /gm) || []).length !== 1 ||
+    (status.match(/^Local revision:/gm) || []).length !== 1 ||
+    (snapshot.match(/Snapshot updated/g) || []).length !== 1 ||
+    /Warning:|Error:/i.test(tasks + ' ' + snapshot) ||
     !revision ||
     status.match(/^Local revision: (\d+)/m)?.[1] !== revision ||
     /Modified:|Deleted locally|Warning:|static|^[ \t]*[~-] /im.test(status) ||
     !synced(status) ||
     !/^\s*\+ market-scan\s+\*\/5 \* \* \* \*\s+scan\s*$/m.test(status) ||
-    !/pending 0\s+running 0\s+Schedules\s+\(none\)/.test(tasks) ||
+    !/^\s*Queue\s+pending 0\s+running 0\s+Schedules\s+\(none\)\s*(?:Tasks run in the environment this CLI is connected to\.)?\s*$/.test(
+      tasks
+    ) ||
     !synced(tasks)
   )
     throw Error(emptyError)

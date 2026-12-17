@@ -255,3 +255,65 @@ test('У одного имени разные classid. Строгий конку
   assert.equal(a.history.length, 0)
   assert.ok(a.raw.filter((l) => l.scenario).every((l) => l.scenario.otherAsk == null))
 })
+test('12 из 32 частей со свежим индексом читаются с тремя запросами манифеста', async () => {
+  const r = lab(Array.from({ length: 32 }, (_, i) => [row(i, 100)]))
+  await scan(r)
+  const s = await r.db.get()
+  assert.equal(s.last.indexReads, 3)
+  assert.equal(s.last.parts, 12)
+  assert.deepEqual(
+    s.coverage.seen,
+    Array.from({ length: 12 }, (_, i) => file(i + 20))
+  )
+  await r.go('scan')
+  await r.flush()
+  assert.equal((await r.db.get()).coverage.seen.length, 24)
+})
+test('Старое продолжение 2.0 аннулируется без смены режима', async () => {
+  const r = example()
+  await r.go('/start')
+  await r.db.change((s) => {
+    delete s.job.row.historyReasons
+    s.on = false
+    return true
+  })
+  await r.flush()
+  const state = await r.db.get()
+  assert.equal(state.on, false)
+  assert.equal(state.job, null)
+  assert.equal(r.calls.length, 0)
+})
+test('Сортировка оценок, по пять записей на страницу, возврат к странице и граница продаж', async () => {
+  const r = example([Array.from({ length: 9 }, (_, i) => row(i))])
+  for (let i = 0; i < 9; i++)
+    r.fixtures['v2/full-history/' + (1000 + i)] = series(
+      r,
+      1000 + i,
+      i === 8 ? 430 : 420,
+      i === 7 ? 38 : 37
+    )
+  const v = await scan(r)
+  assert.deepEqual(
+    v.history.map((x) => x.id),
+    ['1008', '1007', '1000', '1001', '1002', '1003', '1004', '1005', '1006']
+  )
+  const buttons = (m) => m.reply_markup.inline_keyboard.flat()
+  const second = await r.go(
+    buttons(await r.go('history')).find((b) => b.text.includes('Далее')).callback_data
+  )
+  assert.match(second.text, /2\/2/)
+  const card = await r.go(buttons(second)[0].callback_data)
+  assert.match((await r.go(buttons(card).find((b) => b.text === 'Назад').callback_data)).text, /2\/2/)
+  const r2 = lab()
+  r2.fixtures['v2/full-history/1000'] = series(r2, 1000, 420, 19)
+  assert.match((await scan(r2)).raw[0].reason, /Мало продаж/)
+})
+test('Страницы длинных имён укладываются в 60 000 байт и переживают разбиение', async () => {
+  const { pages, restore } = await import('../tgcloud/lib/candidates.js')
+  const r = example(),
+    input = Array.from({ length: 900 }, (_, i) => 'и'.repeat(90) + i)
+  const ref = await pages(r.db, 'long', input)
+  assert.ok(ref.n > 2)
+  assert.deepEqual(await restore(r.db, ref), input)
+  for (const x of r.kv.map.values()) assert.ok(Buffer.byteLength(JSON.stringify(x)) < 60000)
+})

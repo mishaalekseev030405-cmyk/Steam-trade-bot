@@ -197,3 +197,16 @@ test('Сквозной путь SDK. Три части, 41 дешевый ID, ц
   assert.match((await press(/Обновить/)).text, /изменилась/)
   assert.equal((await r.results()).history.length, 0)
 })
+test('Пересланная карточка и пересланная команда не дают доступа', async () => {
+  const before = outputs.length
+  const m = {
+    chat: { type: 'private', id: 7 },
+    from: { id: 7 },
+    message_id: 1234,
+    text: '/start',
+    forward_origin: { type: 'user' }
+  }
+  await message(m)
+  await callback({ from: m.from, id: '1919', message: m, data: 'status' })
+  assert.equal(outputs.length, before)
+})

@@ -33,7 +33,7 @@ for (const file of modules) {
   assert.equal(p.status, 0, p.stderr)
 }
 
-async function probe(id) {
+async function probe(id, historical = false) {
   const ctx = createContext({}, { codeGeneration: { strings: false, wasm: false } })
   const mem = new Map(),
     outputs = [],
@@ -82,7 +82,17 @@ async function probe(id) {
           items: [{ market_hash_name: 'Prisma Case', price: 400, volume: 2 }]
         },
         'v2/full-history/all': { history: { 'Prisma Case': 39 } },
-        'v2/full-history/39': { time, data: { id: 39, sales7d: { RUB: 27 } } }
+        'v2/full-history/39': {
+          time,
+          data: {
+            id: 39,
+            sales7d: { RUB: 27 },
+            format: ['timestamp', 'price_rub', 'price_usd', 'price_eur', 'phase'],
+            history: historical
+              ? Array.from({ length: 27 }, (_, i) => [time - i * 18000, 420, 4, 4, ''])
+              : []
+          }
+        }
       }[url.split('/api/')[1].slice(0, -5)]
       assert.ok(data)
       return { ok: true, url, json: async () => data }
@@ -127,17 +137,24 @@ async function probe(id) {
       await scan(q.shift())
     }
     assert.equal(outputs.length, 1)
-    await callback({ from: m.from, id: '50', message: m, data: 'raw' })
-    assert.match(outputs[1].reply_markup.inline_keyboard[0][0].text, /Prisma Case/)
+    await callback({ from: m.from, id: '50', message: m, data: historical ? 'history' : 'raw' })
+    const choice = outputs[1].reply_markup.inline_keyboard[0][0]
+    assert.match(choice.text, /Prisma Case/)
+    if (historical) {
+      await callback({ from: m.from, id: '51', message: m, data: choice.callback_data })
+      assert.match(outputs[2].text, /Покупатель не подтверждён/)
+      assert.match(outputs[2].text, /59,10 ₽/)
+    }
   } else {
-    await callback({ from: m.from, id: '50', message: m, data: 'raw' })
+    await callback({ from: m.from, id: '50', message: m, data: historical ? 'history' : 'raw' })
     assert.equal(outputs.length + mem.size + q.length, 0)
   }
 }
 await probe(false)
 await probe(true)
+await probe(true, true)
 console.log(
   'Проверено ' +
     modules.length +
-    ' модулей V8. Импорт только sdk и локальных .js. Два запуска с имитатором SDK. Расписание */5, static отсутствует.'
+    ' модулей V8. Импорт только sdk и локальных .js. Три запуска с имитатором SDK. Расписание */5, static отсутствует.'
 )

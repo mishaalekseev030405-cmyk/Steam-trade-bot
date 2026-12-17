@@ -14,6 +14,7 @@ export const files = [
   'package-lock.json',
   'owner.js',
   'START_RU.txt',
+  'PROGRESS_RU.md',
   'TEST_REPORT_RU.txt',
   ...['check', 'connect', 'pack', 'public', 'rotation'].map((n) => 'scripts/' + n + '.js'),
   ...[
@@ -31,7 +32,6 @@ export const files = [
   ].map((n) => 'tests/' + n + '.js'),
   'results/tests.txt',
   'results/market.json',
-  'results/rotation.json',
   'results/cli.txt'
 ].sort()
 export function approve(name, source) {

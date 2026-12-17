@@ -79,3 +79,19 @@ test('Подключение с имитатором CLI. Отмена или с
     assert.equal(pushes, ['ok', 'lost'].includes(mode) ? 1 : 0)
   }
 })
+test('Противоречивая привязка, дополнительное расписание и предупреждение CLI останавливают публикацию', () => {
+  for (const [a, b] of [
+    [status + '\nLinked to app999 (saved)', tasks],
+    [status, tasks + '\n  old-job  */1 * * * *    send'],
+    [status, tasks + '\nWarning: unknown status'],
+    [status.replace('market-scan', 'other'), tasks],
+    [status.replace('Local revision: 17', 'Local revision: 171'), tasks]
+  ])
+    assert.throws(() => preflight(snapshot, a, b))
+})
+test('Официальный CLI с перенаправленным выводом печатает индикатор проверки в stderr', () => {
+  assert.equal(
+    preflight(snapshot + '\n- Fetching snapshot...\n', status, tasks + '\n- Checking tasks...\n'),
+    'app123'
+  )
+})

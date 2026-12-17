@@ -5,7 +5,9 @@ Not linked to a bot yet.
 Warning: No local snapshot. Run "tgcloud pull" or "tgcloud fetch" first.
 
 New (not yet deployed):
+  tgcloud/lib/candidates.js
   tgcloud/lib/chat.js
+  tgcloud/lib/estimate.js
   tgcloud/lib/market.js
   tgcloud/lib/owner.js
   tgcloud/lib/platform.js
@@ -19,7 +21,7 @@ Schedules (tgcloud.jsonc)
   + market-scan   */5 * * * *   scan
 tgcloud diff OK
 
-> cs2-personal-telegram@2.0.0 check
+> cs2-personal-telegram@2.1.0 check
 > node --experimental-vm-modules --disable-warning=ExperimentalWarning scripts/check.js
 
-Проверено 9 модулей V8. Импорт только sdk и локальных .js. Два запуска с имитатором SDK. Расписание */5, static отсутствует.
+Проверено 11 модулей V8. Импорт только sdk и локальных .js. Три запуска с имитатором SDK. Расписание */5, static отсутствует.
