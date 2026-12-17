@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e1013">
+  <title>CS2 • Trade One</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="panel" aria-live="polite"></div>
+  <noscript>Для работы демо откройте файл в браузере с JavaScript. Скриншоты находятся в docs/screenshots.</noscript>
+  <template id="crate">
+    <svg viewBox="0 0 270 212" class="crate" aria-hidden="true">
+      <defs>
+        <linearGradient id="top" x1="0" x2="1" y1="0" y2="1">
+          <stop stop-color="#f0ff95"/><stop offset=".45" stop-color="#bbee46"/><stop offset="1" stop-color="#80b71c"/>
+        </linearGradient>
+        <linearGradient id="front" x1=".2" y1="0" x2=".35" y2="1">
+          <stop stop-color="#bce940"/><stop offset=".56" stop-color="#89bb22"/><stop offset="1" stop-color="#54760d"/>
+        </linearGradient>
+        <linearGradient id="rail" x1="0" x2=".2" y1="0" y2="1">
+          <stop stop-color="#657065"/><stop offset=".1" stop-color="#353f39"/><stop offset=".28" stop-color="#14191a"/><stop offset=".64" stop-color="#333a34"/><stop offset="1" stop-color="#080c0f"/>
+        </linearGradient>
+        <linearGradient id="latch" x2="1" y2=".1">
+          <stop stop-color="#22292b"/><stop offset=".21" stop-color="#818a7b"/><stop offset=".4" stop-color="#353f40"/><stop offset="1" stop-color="#151a1d"/>
+        </linearGradient>
+        <pattern id="stripes" patternUnits="userSpaceOnUse" width="10" height="8" patternTransform="skewX(-35)">
+          <rect width="6" height="8" fill="#22291d"/>
+        </pattern>
+        <pattern id="grate" patternUnits="userSpaceOnUse" width="4" height="4">
+          <circle cx="2" cy="2" r="1" fill="#1c260f"/>
+        </pattern>
+        <g id="brace">
+          <path d="M0 1h16v81H0z" fill="#080d0c"/>
+          <path d="M1 0h12v78H1z" fill="url(#rail)" stroke="#596250" stroke-width=".7"/>
+          <path d="M4 3h7v71H4z" fill="#181e1a"/>
+          <path d="M-2 14h18v27H-2z" rx="3" fill="#050605"/>
+          <rect x="-2" y="12" width="17" height="25" rx="2" fill="url(#latch)" stroke="#808776" stroke-width=".7"/>
+          <rect x="1" y="17" width="11" height="14" rx="1" fill="#0c1010"/>
+          <path d="M3 19h8v8H3z" fill="url(#rail)"/>
+          <path d="M1 16h11M2 32h10" stroke="#bcc9b1" stroke-width="1.5"/>
+          <circle cx="7" cy="6" r="1.3" fill="#95a08c"/><circle cx="7" cy="70" r="1.3" fill="#95a08c"/>
+        </g>
+      </defs>
+      <path d="M14 150 151 194 253 140 106 103Z" fill="#060a06" opacity=".8"/>
+      <path d="M14 157 150 202 255 145 M13 148 150 192 260 135" fill="none" stroke="#bafa3f" opacity=".32"/>
+      <g transform="translate(25 62) matrix(1 .26 .9 -.4875 0 0)">
+        <rect width="134" height="80" fill="url(#top)" stroke="#e1ff84" stroke-width="2"/>
+        <rect x="4" y="4" width="126" height="72" rx="4" stroke="#759e23" fill="none" stroke-width="2"/>
+        <rect x="28" y="10" width="78" height="60" rx="6" fill="#648a1a" stroke="#e5ff83" stroke-width="2"/>
+        <rect x="30" y="11" width="74" height="54" rx="5" fill="url(#top)"/>
+        <path d="M39 21h56v7H39zM39 50h56v7H39z" fill="url(#stripes)" opacity=".8"/>
+        <path d="M44 38h46" stroke="#6b9412" stroke-width="5"/>
+        <path d="M10 0h15v80H10zM109 0h15v80h-15Z" fill="url(#rail)" stroke="#8e9984" stroke-width="1.4"/>
+        <path d="M15 0v80m99-80v80" stroke="#515b55" stroke-width="2"/>
+      </g>
+      <g transform="translate(159 96.84) skewY(-28.44)">
+        <path d="M0 0h72v80H0z" fill="#54760d" stroke="#354910"/>
+        <path d="M0 2h72v19H0z" fill="#759c1b"/>
+        <path d="M0 20h72v5H0zM0 73h72v8H0zM0 0h8v80H0zM64 0h9v80h-9Z" fill="#0d1311"/>
+        <rect x="13" y="32" width="46" height="32" rx="4" fill="url(#grate)" stroke="#769619"/>
+        <rect x="16" y="36" width="40" height="16" rx="4" fill="#1c230d"/>
+        <path d="M20 50V38h32v12" fill="none" stroke="#050604" stroke-width="6"/>
+        <path d="M20 48V36h32v12" fill="none" stroke="#464d44" stroke-width="4"/>
+        <path d="M16 7h40v6H16z" fill="url(#stripes)"/>
+      </g>
+      <g transform="translate(25 62) skewY(14.574)">
+        <rect width="134" height="80" fill="url(#front)" stroke="#39481b"/>
+        <path d="M1 1h132v19H1z" fill="#a5d933"/>
+        <path d="M0 0h134M0 26h134M0 72h134" stroke="#dbff61" stroke-width="1.4"/>
+        <path d="M0 20h134v5H0zM0 74h134v7H0z" fill="url(#rail)"/>
+        <rect x="31" y="30" width="72" height="38" rx="3" fill="#647f13" stroke="#c9f84c"/>
+        <rect x="33" y="33" width="68" height="34" rx="2" fill="#a0cf2b"/>
+        <path d="M47 58 60 39h10L57 58zm15 0 13-19h10L72 58z" fill="#1e2518"/>
+        <path d="M40 7h54v6H40z" fill="url(#stripes)"/>
+        <path d="M0 0h7v81H0zM127 0h7v81h-7z" fill="url(#rail)"/>
+        <use href="#brace" x="10"/><use href="#brace" x="109"/>
+        <path d="M0 0h134" stroke="#d7efa1" opacity=".7"/>
+      </g>
+      <g stroke="#c1fa58" fill="none" opacity=".75">
+        <path d="M20 30h-9v10m228-16h10v10m0 115v10h-10M7 137v10h10"/>
+        <path d="M67 16h9m-4.5-4v8m170 63h7m-3.5-3v6M88 188h6m-3-3v6"/>
+      </g>
+    </svg>
+  </template>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

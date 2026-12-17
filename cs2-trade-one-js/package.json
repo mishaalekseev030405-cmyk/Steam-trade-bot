@@ -1,0 +1,23 @@
+{
+  "name": "cs2-trade-one-js",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "start": "node src/local/start.js",
+    "test": "node --import ./tests/offline.js --test tests/*.test.js",
+    "test:ui": "npm run preview && node --import ./tests/offline.js --test tests/ui.e2e.js",
+    "check": "node scripts/check.js && npm test && npm run test:ui",
+    "preview": "node scripts/preview.js",
+    "pack": "npm run preview && node scripts/pack.js",
+    "test:market": "node scripts/public.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "fflate": "0.8.4",
+    "playwright": "1.66.0"
+  }
+}
