@@ -1,3 +1,4 @@
+import { estimate } from './estimate.js'
 import { classify, wearMatches, parseAmount, evaluate, order, byId } from './rules.js'
 export const manifest = 'full-export/RUB'
 export const orders = 'v2/prices/orders/RUB'
@@ -285,6 +286,8 @@ export function detail(l, s, now) {
   if (!validTime(copy.bidAt, now)) delete copy.bid
   if (!validTime(copy.hintAt, now)) delete copy.hint
   if (!validTime(copy.statsAt, now, 10800000)) delete copy.sales
+  if (copy.conflict)
+    return { ...copy, ok: false, reason: 'Один ID с разными ценами. Нужна перепроверка.' }
   let reason
   if (!copy.bid)
     reason = l.bid
@@ -296,30 +299,51 @@ export function detail(l, s, now) {
     const pre = evaluate(copy, s.f, now, true)
     if (!pre.ok) reason = pre.reason
     else if (copy.sales == null) reason = l.statsAt ? 'Статистика устарела' : 'Нет статистики за неделю'
-    else return { ...copy, ...evaluate(copy, s.f, now) }
+    else {
+      const exact = evaluate(copy, s.f, now)
+      if (exact.ok) return { ...copy, ...exact }
+      reason = exact.reason
+    }
   }
-  return { ...copy, ok: false, reason }
+  if (!copy.series) return { ...copy, ok: false, reason: reason + '. Нет пригодной истории продаж' }
+  const otherAsk =
+    copy.rival && copy.rival.id !== copy.id && copy.rival.at === copy.at ? copy.rival.price : null
+  const scenario = estimate(copy, copy.series, s.f, now, { otherAsk })
+  if (!scenario.eligible)
+    return { ...copy, ok: false, scenario, reason: reason + '. ' + scenario.reason }
+  for (const key of ['bid', 'volume', 'bidAt', 'bidKey', 'bidName', 'profit', 'ok']) delete copy[key]
+  return { ...copy, kind: 'history', scenario }
 }
+export const historyOrder = (a, b) =>
+  b.scenario.diff - a.scenario.diff || b.sales - a.sales || byId(a, b)
 export function views(s, now) {
   const found = [],
-    raw = []
+    raw = [],
+    estimates = []
   for (const l of s.lots) {
     const q = detail(l, s, now)
-    if (q) (q.ok ? found : raw).push(q)
+    if (q) (q.ok ? found : q.kind === 'history' ? estimates : raw).push(q)
   }
-  return { found: found.sort(order), raw: raw.sort((a, b) => a.price - b.price || byId(a, b)) }
+  const seen = new Set()
+  const history = estimates.sort(historyOrder).filter((l) => {
+    const key = l.name + '\n' + l.key
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  return { found: found.sort(order), history, raw: raw.sort((a, b) => a.price - b.price || byId(a, b)) }
 }
 export function save(s, lots, now, pinned = '') {
   const byId = new Map(s.lots.map((l) => [l.id, l]))
   for (const l of lots) byId.set(l.id, l)
-  const { found, raw } = views({ ...s, lots: [...byId.values()] }, now)
+  const { found, history, raw } = views({ ...s, lots: [...byId.values()] }, now)
   function retained(list, limit) {
     const best = list.slice(0, limit)
     const target = pinned && list.find((l) => l.id === pinned)
     if (target && !best.includes(target)) best[limit - 1] = target
     return best
   }
-  const best = [...retained(found, 40), ...retained(raw, 30)]
+  const best = [...retained(found, 40), ...retained(history, 25), ...retained(raw, 30)]
   s.lots = best.map((l) => byId.get(l.id))
 }
 export function pageUrl(name) {

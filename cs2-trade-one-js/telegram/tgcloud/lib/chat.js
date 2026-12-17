@@ -29,7 +29,7 @@ function state(s, now, found) {
   if (s.status.startsWith('Свежих находок') && !found.length) return 'Нет свежих находок'
   return s.status
 }
-function status(s, now, found, raw) {
+function status(s, now, found, raw, history) {
   const l = s.job?.row || s.last,
     c = s.coverage
   const lines = [
@@ -37,7 +37,7 @@ function status(s, now, found, raw) {
     state(s, now, found),
     'Последнее обращение · ' + date(s.attempt),
     'Успешное чтение · ' + date(s.lastOK),
-    'Свежие находки · ' + found.length + '   Лоты · ' + raw.length
+    'По заявкам · ' + found.length + '   По истории · ' + history.length + '   Лоты · ' + raw.length
   ]
   if (s.request) lines.push('В очереди перепроверка № ' + s.request.id)
   if (s.lastOK && s.last && !validTime(s.last.at, now)) lines.push('Данные последнего чтения устарели')
@@ -46,7 +46,13 @@ function status(s, now, found, raw) {
     lines.push(
       '',
       'Текущая проверка · ' + date(l.started),
-      'Снимок · ' + date(l.at),
+      'Снимок · ' + date(l.at) + (l.at && l.at <= now ? ' · ' + age(l.at, now) : ''),
+      'Сводок · ' +
+        (l.summaries || 0) +
+        '   Из кэша · ' +
+        (l.cacheHits || 0) +
+        '   Оценено · ' +
+        (l.evaluated || 0),
       'Заявки · ' + date(l.quotes) + (l.quotes && !fresh ? ' (устарели)' : ''),
       'Свежих заявок · ' + (fresh ? l.active : 0) + '  С точным ключом · ' + (fresh ? l.exact : 0),
       'Невалидных заявок · ' + l.invalid,
@@ -62,6 +68,8 @@ function status(s, now, found, raw) {
     if (l.orderNote && !lines.includes(l.orderNote)) lines.push(l.orderNote)
     if (Object.keys(l.reasons).length)
       lines.push('', 'Причины исключения', ...Object.entries(l.reasons).map(([k, n]) => k + ' · ' + n))
+    if (Object.keys(l.historyReasons || {}).length)
+      lines.push('По истории', ...Object.entries(l.historyReasons).map(([k, n]) => k + ' · ' + n))
     if (l.errors.length) lines.push('', 'Сбои при чтении', ...l.errors)
   }
   if (c) {
@@ -87,7 +95,10 @@ function status(s, now, found, raw) {
     )
   }
   if (s.failed && !l?.errors.includes(s.failed)) lines.push(s.failed)
-  lines.push('Всего проверено строк · ' + s.checked, 'В выдаче до 40 находок и 30 прочих лотов.')
+  lines.push(
+    'Всего проверено строк · ' + s.checked,
+    'В выдаче до 40 по заявкам, 25 по истории и 30 лотов.'
+  )
   const due = s.job?.until > now ? s.job.due : 0
   const cron = Math.ceil(Math.max(now + 1, s.wait) / 300000) * 300000
   lines.push(
@@ -97,7 +108,45 @@ function status(s, now, found, raw) {
   if (s.wait > now) lines.push('Повтор не раньше ' + date(s.wait))
   return lines.join('\n')
 }
+const signed = (n) => (n > 0 ? '+' : '') + rub(n)
+const roi = (n) => number(Number(n.toFixed(2))) + '%'
+function historyCard(q, f, now) {
+  const x = q.scenario,
+    h = q.series
+  const lines = [
+    q.name + ' · № ' + q.id,
+    'Покупка ' + rub(q.price) + ' · оценка продажи ' + rub(x.gross),
+    'Чистая выручка ' + rub(x.net) + ' · разница ' + signed(x.diff) + ' (' + roi(x.roiPct) + ')',
+    'Безубыточность ' + rub(x.breakEven) + ' · при снижении ещё на 10% ' + signed(x.stressDiff),
+    'Комиссия ' +
+      number(f.fee / 100) +
+      '% · ' +
+      rub(x.fee) +
+      ' · затраты ' +
+      rub(f.buyCost) +
+      ' / ' +
+      rub(f.sellCost),
+    'Медиана за 7 дней ' + rub(h.median7) + ' · ' + h.sales + ' продаж',
+    'Выборка ' + h.n + ' цен за ' + h.days + ' дн. UTC' + (h.partial ? ' · неполный период' : ''),
+    x.thinDay
+      ? 'За сутки мало цен (' + h.n24 + '). Использована недельная медиана.'
+      : 'Медиана за сутки ' + rub(h.median24) + ' · ' + h.n24 + ' цен',
+    'База ' + rub(x.base) + ' · запас 5%',
+    x.otherAsk
+      ? 'Другой лот в этом снимке · ' + rub(x.otherAsk)
+      : 'Сравнение ограничено. В просмотренных частях нет второго сопоставимого лота.',
+    'Оценка по прошлым продажам. Покупатель не подтверждён.',
+    'Лот · ' + date(q.at) + ' по Самаре · ' + age(q.at, now),
+    'История · ' + date(h.at) + ' по Самаре · ' + q.key,
+    q.tradableAt
+      ? 'Ограничение до ' + date(q.tradableAt) + ' по Самаре.'
+      : 'Срок перепродажи неизвестен.'
+  ]
+  if (q.hint) lines.push('Ориентир по имени · ' + rub(q.hint) + ' × ' + q.hintVolume)
+  return lines.join('\n')
+}
 function card(q, f, now) {
+  if (q.kind === 'history') return historyCard(q, f, now)
   const wear = q.name.match(/\(([^()]+)\)$/)?.[1] || 'не применяется'
   const special = q.name.includes('StatTrak™')
     ? 'StatTrak™'
@@ -131,7 +180,21 @@ function card(q, f, now) {
       'Чистая выручка · ' + rub(q.net),
       'Расчётная прибыль +' + rub(q.profit) + ' · ' + number(q.roi.toFixed(2)) + '%'
     )
-  else lines.push('Вне находок · ' + q.reason, 'Выручка, прибыль и доходность не подтверждены.')
+  else {
+    lines.push('Вне находок · ' + q.reason)
+    if (q.scenario?.gross)
+      lines.push(
+        'Оценка по прошлым продажам. Покупатель не подтверждён.',
+        'Оценка продажи ' +
+          rub(q.scenario.gross) +
+          ' · разница ' +
+          signed(q.scenario.diff) +
+          ' (' +
+          roi(q.scenario.roiPct) +
+          ')'
+      )
+    else lines.push('Выручка, прибыль и доходность не подтверждены.')
+  }
   lines.push(
     q.tradableAt
       ? 'Ограничение до ' + date(q.tradableAt) + ' по Самаре.'
@@ -146,7 +209,7 @@ const markup = (text, rows) => ({
   reply_markup: { inline_keyboard: rows }
 })
 export function screen(s, cmd, now, note = '') {
-  const { found, raw } = views(s, now),
+  const { found, raw, history } = views(s, now),
     f = s.f
   let text = '',
     rows = []
@@ -166,38 +229,65 @@ export function screen(s, cmd, now, note = '') {
     if (page + 1 < count) nav.push(btn('Далее ›', op + ':' + (page + 1)))
     return { page, nav }
   }
-  if (op === 'found' || op === 'raw') {
-    const a = op === 'raw' ? raw : found
-    text = op === 'raw' ? 'Лоты без подтверждённой выгоды' : 'Находки после комиссии'
+  if (['history', 'found', 'raw'].includes(op)) {
+    const a = op === 'raw' ? raw : op === 'history' ? history : found
+    text =
+      op === 'raw'
+        ? 'Лоты без подтверждённой выгоды'
+        : op === 'history'
+          ? 'По истории · оценки'
+          : 'По заявкам · после комиссии'
     const { page, nav } = pages(a)
     if (!a.length) text += '\nНет свежих результатов. ' + state(s, now, found)
-    if (op === 'found' && s.last?.orderNote && !s.last.exact)
-      text += '\n' + s.last.orderNote + '. Смотрите «Лоты».'
+    if (op === 'found' && !a.length) {
+      text += '\n' + (s.last?.orderNote || 'Нет подходящих точных заявок') + '. Откройте «По истории».'
+      rows.push([btn('По истории', 'history')])
+    }
+    if (op === 'history' && !a.length && s.last)
+      text +=
+        '\n' +
+        (s.last.statsErrors
+          ? 'Часть истории недоступна.'
+          : s.last.summaries
+            ? 'Нет совпадений по заданным порогам.'
+            : 'Недостаточно проверенной истории.')
+    if (op === 'history' && a.length) text += '\nОценка по прошлым продажам. Покупатель не подтверждён.'
     for (const q of a.slice(page * 5, page * 5 + 5)) {
       rows.push([
         btn(
-          (q.ok ? '+' + rub(q.profit) : rub(q.price)) + ' · ' + q.name.slice(0, 48),
+          (q.ok ? '+' + rub(q.profit) : q.kind === 'history' ? signed(q.scenario.diff) : rub(q.price)) +
+            ' · ' +
+            q.name.slice(0, 48),
           'item:' + q.id + ':' + op + ':' + page + ':' + q.price
         )
       ])
     }
     rows.push(nav, back)
   } else if (op === 'item') {
-    const q = [...found, ...raw].find((l) => l.id === v && (!price || String(l.price) === price))
+    const q = [...found, ...history, ...raw].find(
+      (l) => l.id === v && (!price || String(l.price) === price)
+    )
     if (!q) text = 'Лот устарел, изменился или не подтверждён'
     else {
       text = card(q, f, now)
       const actions = [change('Перепроверить', 'again:' + v + ':' + q.price)]
-      if (!s.watch.includes(q.name)) actions.push(change('В список', 'follow:' + v + ':' + q.price))
+      if (!s.watch.includes(q.name)) actions.push(change('В мой список', 'follow:' + v + ':' + q.price))
       else actions.push(btn('Мой список', 'watch'))
       rows.push(actions)
       const url = pageUrl(q.name)
-      if (url) rows.push([{ text: 'Открыть на Market.CSGO · страница предмета', url }])
+      if (url) rows.push([{ text: 'Открыть предмет · Market.CSGO', url }])
     }
-    rows.push([btn('Назад', (sel === 'raw' ? 'raw' : 'found') + ':' + (Number(p) || 0)), ...back])
+    rows.push([
+      btn('Назад', (['raw', 'history'].includes(sel) ? sel : 'found') + ':' + (Number(p) || 0)),
+      ...back
+    ])
   } else if (op === 'status') {
-    text = status(s, now, found, raw)
-    rows = [[btn('Обновить', 'status')], [btn('Находки', 'found'), btn('Лоты', 'raw')], back]
+    text = status(s, now, found, raw, history)
+    rows = [
+      [btn('Обновить', 'status')],
+      [btn('По заявкам', 'found'), btn('По истории', 'history'), btn('Лоты', 'raw')],
+      back
+    ]
   } else if (op === 'watch') {
     text = 'Мой список (' + s.watch.length + '/30)'
     const { page, nav } = pages(s.watch)
@@ -238,14 +328,14 @@ export function screen(s, cmd, now, note = '') {
       s.on ? 'Каждые 5 минут проверяется часть рынка.' : 'Проверка только по кнопке.',
       'Последнее успешное чтение · ' + date(s.lastOK) + ' по Самаре',
       'Проверено в последнем чтении · ' + (s.last?.count || 0),
-      'Свежих находок · ' + found.length,
+      'Свежих вариантов · ' + (found.length + history.length),
       state(s, now, found)
     ].join('\n')
     rows = [
-      [btn('Находки · ' + found.length, 'found'), btn('Лоты · ' + raw.length, 'raw')],
+      [btn('По заявкам · ' + found.length, 'found'), btn('По истории · ' + history.length, 'history')],
+      [btn('Лоты · ' + raw.length, 'raw'), btn('Мой список', 'watch')],
       [change('Проверить сейчас', 'scan'), btn('Статус', 'status')],
-      [btn('Мой список', 'watch'), btn('Настройки', 'settings')],
-      [s.on ? change('Пауза', 'pause') : change('Продолжить', 'resume')]
+      [btn('Настройки', 'settings'), s.on ? change('Пауза', 'pause') : change('Продолжить', 'resume')]
     ]
   }
   return markup((note ? note + '\n\n' : '') + text, rows)

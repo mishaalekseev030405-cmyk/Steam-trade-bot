@@ -1,3 +1,5 @@
+import { summarizeHistory } from './estimate.js'
+import { collect, restore, chooseNames, attachRival, groupKey } from './candidates.js'
 import { defaults, evaluate, order } from './rules.js'
 import {
   read,
@@ -6,6 +8,7 @@ import {
   catalog,
   inspectIndex,
   select,
+  detail,
   match,
   sales,
   save,
@@ -45,6 +48,7 @@ export const initial = () => ({
   request: null,
   draft: '',
   lastTick: 0,
+  historyCursor: '',
   started: 0
 })
 export function storage(kv, owner) {
@@ -56,11 +60,11 @@ export function storage(kv, owner) {
     let used = overhead
     b.lots = b.lots.filter((l) => {
       const n = bytes(l) + 1
-      if (used + n > 61000) return false
+      if (used + n > 59000) return false
       used += n
       return true
     })
-    check(used < 64000, 'Состояние слишком велико')
+    check(used < 60000, 'Состояние слишком велико')
     return (await kv.compareAndSwap(key, a, b)).ok
   }
   async function change(f) {
@@ -136,6 +140,11 @@ function newJob(s, t, mode, target) {
       active: 0,
       invalid: 0,
       stats: 0,
+      cacheHits: 0,
+      summaries: 0,
+      evaluated: 0,
+      historyHits: 0,
+      historyReasons: {},
       statsErrors: 0,
       quotes: 0,
       parts: 0,
@@ -201,7 +210,9 @@ function summary(s, j, now) {
   if (j.target && j.verdict) return j.verdict
   if (j.target && r.parts) return 'ID и цена подтверждены • № ' + j.target.id
   if (!r.parts) return 'Источник недоступен'
-  const n = views(s, now).found.length
+  const v = views(s, now),
+    n = v.found.length
+  if (v.history.length) return 'По истории • ' + v.history.length
   if (n) return 'Свежих находок • ' + n
   if (!r.exact) return r.orderNote || 'Нет доступа к точным заявкам'
   if (r.statsErrors) return 'Частичная проверка • нет статистики'
@@ -402,19 +413,25 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
         j.stage = 'offer'
         return commit(2)
       }
-      const raw = views(b, now()).raw
-      const examples = raw.filter(
-        (l) => (!j.target || l.id === j.target.id) && !l.bid && l.sales == null
-      )
-      if (examples.length && !j.verdict) {
-        const names = new Set(examples.map((l) => l.name))
-        const sample = b.lots.filter((l) => names.has(l.name) && !l.bid)
-        if (j.nameOnly && r.parts > 1 && !j.hintsChecked && examples.some((l) => !l.hint)) {
+      if (j.pool && !j.verdict) {
+        const picks = await restore(db, j.pool)
+        if (!picks) {
+          note(r, 'Очередь статистики устарела')
+          return end()
+        }
+        if (j.nameOnly && r.parts > 1 && !j.hintsChecked && picks.some((l) => !l.hint)) {
           j.stage = 'hints'
           return commit(2)
         }
-        if (sample.length) {
-          await stageHistory(db, j, sample, 'end')
+        const { selected, cursor } = chooseNames(picks, b.watch, b.historyCursor || '')
+        if (!j.target) b.historyCursor = cursor
+        for (const l of selected) {
+          const stored = b.lots.find((x) => x.id === l.id && x.price === l.price)
+          if (stored?.hint)
+            Object.assign(l, { hint: stored.hint, hintAt: stored.hintAt, hintVolume: stored.hintVolume })
+        }
+        if (selected.length) {
+          await stageHistory(db, j, selected, 'end')
           return commit(2)
         }
       }
@@ -522,9 +539,18 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
           }
           r.matched++
           const p = evaluate(l, b.f, now(), true)
-          if (p.ok) ranked.push({ lot: l, profit: p.profit, id: l.id, sales: 0 })
-          else add(r, p.reason)
+          if (p.ok) {
+            l.strict = true
+            ranked.push({ lot: l, profit: p.profit, id: l.id, sales: 0 })
+          } else add(r, p.reason)
         }
+        if (j.target && list.length) {
+          const l = list[0]
+          const competitors = lots.filter((x) => x.id !== l.id && groupKey(x) === groupKey(l))
+          if (j.target.rival && j.target.rival.file !== file) competitors.push(j.target.rival)
+          attachRival(l, competitors)
+        }
+        if (!j.verdict) await collect(db, b, j, list, ids, now())
         save(b, list, now(), j.target?.id)
         if (b.wait > now()) return end()
         if (ranked.length) {
@@ -587,17 +613,61 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
           try {
             check(g.code, 'Нет ID истории')
             let info = await db.history(g.code)
-            if (!info || !validTime(info.statsAt, now(), HISTORY_TTL)) {
-              info = sales(await get('v2/full-history/' + g.code), g.code)
-              check(validTime(info.statsAt, now(), HISTORY_TTL), 'Статистика устарела')
+            if (
+              !info ||
+              info.version !== 2 ||
+              info.currency !== 'RUB' ||
+              info.code !== g.code ||
+              info.name !== g.name ||
+              !validTime(info.statsAt, now(), HISTORY_TTL) ||
+              !validTime(info.saved, now(), 3600000)
+            ) {
+              const data = await get('v2/full-history/' + g.code)
+              const stat = sales(data, g.code)
+              check(validTime(stat.statsAt, now(), HISTORY_TTL), 'Статистика устарела')
+              check(
+                (data.currency ?? 'RUB') === 'RUB' &&
+                  (data.data.currency ?? 'RUB') === 'RUB' &&
+                  String(data.appid ?? 730) === '730' &&
+                  String(data.data.appid ?? 730) === '730' &&
+                  (data.data.market_hash_name ?? g.name) === g.name
+              )
+              const series = Array.isArray(data.data.format)
+                ? summarizeHistory(data, g.code, g.name, now())
+                : null
+              info = {
+                ...stat,
+                series,
+                version: 2,
+                currency: 'RUB',
+                name: g.name,
+                code: g.code,
+                saved: now()
+              }
               await db.history(g.code, info)
-            }
-            const enhanced = g.lots.map((l) => ({ ...l, ...info }))
-            for (const l of enhanced)
-              if (l.bid) {
+            } else r.cacheHits++
+            if (info.series) r.summaries++
+            const enhanced = g.lots.map((l) => ({
+              ...l,
+              statsAt: info.statsAt,
+              sales: info.sales,
+              series: info.series
+            }))
+            for (const l of enhanced) {
+              if (l.strict) {
                 const value = evaluate(l, b.f, now())
                 if (!value.ok) add(r, value.reason)
+              } else {
+                const q = detail(l, b, now())
+                if (q?.kind === 'history') r.historyHits++
+                else {
+                  const why =
+                    q?.scenario?.reason || (l.conflict ? 'Конфликт ID' : 'Нет пригодной истории')
+                  r.historyReasons[why] = (r.historyReasons[why] || 0) + 1
+                }
+                r.evaluated++
               }
+            }
             save(b, enhanced, now(), j.target?.id)
             r.stats++
           } catch (e) {

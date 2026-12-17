@@ -94,7 +94,7 @@ test('Обработчики Telegram. Дубли событий, тихий ф�
     assert.equal(outputs.at(-1).message_id, 77)
     assert.equal(acks.at(-1), q.id)
   }
-  for (const re of [/Статус/, /Обновить/, /Лоты/, /Главная/, /Находки/, /Series 0/, /Перепроверить/])
+  for (const re of [/Статус/, /Обновить/, /Лоты/, /Главная/, /По заявкам/, /Series 0/, /Перепроверить/])
     await click(re)
   await drain()
   for (const re of [/Главная/, /Мой список/, /Добавить/]) await click(re)
@@ -136,4 +136,64 @@ test('Telegram сообщил, что текст не изменился. Пов
     throw Error('message is not modified')
   })
   await callback(same)
+})
+test('Сквозной путь SDK. Три части, 41 дешевый ID, ценный лот за пределами raw, карточка и перепроверка', async (t) => {
+  const last = ['3009', 30000, 'Prisma Case', 718, 0, 0, '']
+  const r = lab([Array.from({ length: 41 }, (_, i) => row(i, 5000 + i)), [], [last]])
+  r.orders.items = [{ market_hash_name: 'Prisma Case', price: 464, volume: 1 }]
+  const time = r.now() / 1000 - 60
+  r.fixtures['v2/full-history/3009'] = {
+    time,
+    data: {
+      id: 3009,
+      sales7d: { RUB: 37 },
+      format: ['timestamp', 'price_rub', 'price_usd', 'price_eur', 'phase'],
+      history: Array.from({ length: 37 }, (_, i) => [time - i * 15000, 420, 4, 4, ''])
+    }
+  }
+  t.mock.method(Date, 'now', r.now)
+  t.mock.method(sdk.tasks, 'enqueue', r.env.enqueue)
+  for (const k of ['get', 'set', 'add', 'compareAndSwap']) t.mock.method(sdk.kv, k, r.kv[k].bind(r.kv))
+  const original = market.fixtures
+  Object.assign(original, r.fixtures)
+  t.after(() => {
+    for (const k of Object.keys(r.fixtures)) delete original[k]
+  })
+  const m = { chat: { type: 'private', id: 7 }, from: { id: 7 }, message_id: 701, text: '/start' }
+  let n = 800
+  const press = async (re) => {
+    const button = outputs
+      .at(-1)
+      .reply_markup.inline_keyboard.flat()
+      .find((b) => re.test(b.text))
+    assert.ok(button, re + ' ' + outputs.at(-1).text)
+    assert.ok(Buffer.byteLength(button.callback_data) <= 64)
+    await callback({ from: m.from, id: String(++n), message: m, data: button.callback_data })
+    return outputs.at(-1)
+  }
+  const drain = async () => {
+    let i = 0
+    const before = outputs.length
+    while (r.queue.length) {
+      assert.ok(i++ < 80)
+      const { input, delay } = r.queue.shift()
+      r.add(delay * 1000)
+      await task(input)
+      if (i === 1) r.manifest.items.reverse()
+    }
+    assert.equal(outputs.length, before)
+  }
+  await message(m)
+  await drain()
+  await press(/По истории/)
+  assert.match((await press(/Prisma/)).text, /59,10 ₽/)
+  await press(/Перепроверить/)
+  await drain()
+  await press(/По истории/)
+  await press(/Prisma/)
+  last[1] = 31000
+  await press(/Перепроверить/)
+  await drain()
+  assert.match((await press(/Обновить/)).text, /изменилась/)
+  assert.equal((await r.results()).history.length, 0)
 })

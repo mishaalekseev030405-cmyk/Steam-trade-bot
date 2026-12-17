@@ -22,6 +22,8 @@ export const files = [
     'buttons.test',
     'handlers.test',
     'regression.test',
+    'estimate.test',
+    'history.test',
     'reliability.test',
     'search.test',
     'setup.test',

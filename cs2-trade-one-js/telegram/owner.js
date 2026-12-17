@@ -21,6 +21,8 @@ export const modules = [
   'lib/chat.js',
   'lib/market.js',
   'lib/rules.js',
+  'lib/estimate.js',
+  'lib/candidates.js',
   'lib/run.js',
   'lib/owner.js',
   'lib/platform.js'
