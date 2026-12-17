@@ -1,3 +1,4 @@
+import { restore } from './candidates.js'
 import { classify, settings, fields, scale } from './rules.js'
 import { save, views, validTime, pageUrl } from './market.js'
 import { stop, PARTS } from './run.js'
@@ -211,6 +212,71 @@ const markup = (text, rows) => ({
   link_preview_options: { is_disabled: true },
   reply_markup: { inline_keyboard: rows }
 })
+function rateOrder(a, b) {
+  const first = a.scenario || a,
+    second = b.scenario || b
+  const x = BigInt(first.diff ?? first.profit) * BigInt(second.cost)
+  const y = BigInt(second.diff ?? second.profit) * BigInt(first.cost)
+  return x > y ? -1 : x < y ? 1 : 0
+}
+async function lookup(db, s, now, cmd) {
+  const [, position, nonce, back] = cmd.split(':'),
+    q = s.search
+  const cancel = [btn('Поиск по названию', 'edit:query|' + s.config), btn('Главная', 'home')]
+  const expired = () => markup('Список устарел. Повторите поиск после проверки.', [cancel])
+  if (!q || !validTime(q.at, now) || !q.ref || (nonce && nonce !== String(q.nonce))) return expired()
+  const cached = await restore(db, q.ref)
+  if (!cached) return expired()
+  const names = cached.filter((n) => n.toLowerCase().includes(q.term)).sort()
+  const rows = []
+  const a = views(s, now)
+  const visible = [...a.found, ...a.history, ...a.raw]
+  if (cmd.startsWith('pick:')) {
+    const name = names[Number(position)]
+    if (!name) return expired()
+    if (s.watch.includes(name)) rows.push([btn('Мой список', 'watch')])
+    else rows.push([btn('В мой список', 'remember:' + position + ':' + q.nonce + '|' + s.config)])
+    rows.push([btn('Назад', 'lookup:' + Number(back) + ':' + q.nonce), btn('Главная', 'home')])
+    return markup(
+      name + '\nСвежей карточки в выдаче нет. Название можно добавить для приоритетной проверки.',
+      rows
+    )
+  }
+  const total = Math.max(1, Math.ceil(names.length / 5))
+  const page = Math.min(/^\d+$/.test(position) ? Number(position) : 0, total - 1)
+  const move = (i) => 'lookup:' + i + ':' + q.nonce
+  for (let i = page * 5; i < Math.min(names.length, page * 5 + 5); i++) {
+    const name = names[i],
+      l = visible.find((v) => v.name === name)
+    rows.push([
+      l
+        ? btn(
+            rub(l.price) + ' · ' + name.slice(0, 44),
+            'item:' + l.id + ':lookup:' + page + ':' + l.price
+          )
+        : btn(name.slice(0, 54), 'pick:' + i + ':' + q.nonce + ':' + page)
+    ])
+  }
+  const nav = []
+  if (page) nav.push(btn('‹ Назад', move(page - 1)))
+  if (page + 1 < total) nav.push(btn('Далее ›', move(page + 1)))
+  if (nav.length) rows.push(nav)
+  rows.push(cancel)
+  return markup(
+    'Поиск «' +
+      q.term +
+      '» · ' +
+      names.length +
+      ' совпадений · ' +
+      (page + 1) +
+      '/' +
+      total +
+      (names.length
+        ? '\nЦена рядом с именем означает, что есть свежая карточка.'
+        : '\nСовпадений в просмотренных частях нет.'),
+    rows
+  )
+}
 export function screen(s, cmd, now, note = '') {
   const { found, raw, history } = views(s, now),
     f = s.f
@@ -240,6 +306,8 @@ export function screen(s, cmd, now, note = '') {
         : op === 'history'
           ? 'По истории · оценки'
           : 'По заявкам · после комиссии'
+    const byRate = op !== 'raw' && s.sort === 'roi'
+    if (byRate) a.sort(rateOrder)
     const { page, nav } = pages(a)
     if (!a.length) text += '\nНет свежих результатов. ' + state(s, now, found)
     if (op === 'found' && !a.length) {
@@ -258,13 +326,23 @@ export function screen(s, cmd, now, note = '') {
     for (const q of a.slice(page * 5, page * 5 + 5)) {
       rows.push([
         btn(
-          (q.ok ? '+' + rub(q.profit) : q.kind === 'history' ? signed(q.scenario.diff) : rub(q.price)) +
+          (byRate
+            ? roi(q.scenario?.roiPct ?? q.roi)
+            : q.ok
+              ? '+' + rub(q.profit)
+              : q.kind === 'history'
+                ? signed(q.scenario.diff)
+                : rub(q.price)) +
             ' · ' +
             q.name.slice(0, 48),
           'item:' + q.id + ':' + op + ':' + page + ':' + q.price
         )
       ])
     }
+    if (op !== 'raw' && a.length > 1)
+      rows.push([
+        change(byRate ? 'По разнице' : 'По доходности', 'sort:' + op + ':' + (byRate ? 'diff' : 'roi'))
+      ])
     rows.push(nav, back)
   } else if (op === 'item') {
     const q = [...found, ...history, ...raw].find(
@@ -277,11 +355,15 @@ export function screen(s, cmd, now, note = '') {
       if (!s.watch.includes(q.name)) actions.push(change('В мой список', 'follow:' + v + ':' + q.price))
       else actions.push(btn('Мой список', 'watch'))
       rows.push(actions)
+      rows.push([change('Скрыть до снижения цены', 'hide:' + q.id + ':' + q.price)])
       const url = pageUrl(q.name)
       if (url) rows.push([{ text: 'Открыть предмет · Market.CSGO', url }])
     }
     rows.push([
-      btn('Назад', (['raw', 'history'].includes(sel) ? sel : 'found') + ':' + (Number(p) || 0)),
+      btn(
+        'Назад',
+        (['raw', 'history', 'lookup'].includes(sel) ? sel : 'found') + ':' + (Number(p) || 0)
+      ),
       ...back
     ])
   } else if (op === 'status') {
@@ -313,16 +395,20 @@ export function screen(s, cmd, now, note = '') {
       scope(s) +
       '\nНажмите на параметр, затем отправьте число. Комиссия указана для расчёта. Нужны оба порога прибыли и доходности.'
     rows = [filters]
+    if (s.hidden?.length) rows.push([change('Вернуть скрытые · ' + s.hidden.length, 'unhide')])
     for (const k of Object.keys(fields)) rows.push([change(field(s, k), 'edit:' + k)])
     rows.push(back)
   } else if (op === 'prompt' && s.draft) {
     const adding = s.draft === 'add'
-    text = adding
-      ? 'Введите точное market_hash_name, например Prisma Case или AK-47 | Slate (Field-Tested).'
-      : field(s, s.draft) +
-        '\nВведите новое число. ' +
-        (s.draft === 'sales' ? 'Только целое.' : 'До двух цифр после запятой.')
-    rows = [[btn('Отмена', adding ? 'watch' : 'settings')]]
+    text =
+      s.draft === 'query'
+        ? 'Введите часть названия, например Prisma или AK-47. Поиск использует список последней проверки.'
+        : adding
+          ? 'Введите точное market_hash_name, например Prisma Case или AK-47 | Slate (Field-Tested).'
+          : field(s, s.draft) +
+            '\nВведите новое число. ' +
+            (s.draft === 'sales' ? 'Только целое.' : 'До двух цифр после запятой.')
+    rows = [[btn('Отмена', s.draft === 'query' ? 'home' : adding ? 'watch' : 'settings')]]
   } else {
     text = [
       'CS2 Trade One · ' + mode(s),
@@ -337,6 +423,7 @@ export function screen(s, cmd, now, note = '') {
     rows = [
       [btn('По заявкам · ' + found.length, 'found'), btn('По истории · ' + history.length, 'history')],
       [btn('Лоты · ' + raw.length, 'raw'), btn('Мой список', 'watch')],
+      [change('Поиск по названию', 'edit:query')],
       [change('Проверить сейчас', 'scan'), btn('Статус', 'status')],
       [btn('Настройки', 'settings'), s.on ? change('Пауза', 'pause') : change('Продолжить', 'resume')]
     ]
@@ -354,6 +441,25 @@ function apply(b, key, value, extra, arg, now) {
     b.started = now
     b.lastTick = now
     b.status = 'Поиск возобновлён'
+    return
+  }
+  if (key === 'sort') {
+    if (!['history', 'found'].includes(value) || !['diff', 'roi'].includes(extra))
+      throw Error('Неизвестный порядок')
+    b.sort = extra
+    return
+  }
+  if (key === 'unhide') {
+    b.hidden = []
+    return
+  }
+  if (key === 'hide') {
+    const item = b.lots.find((l) => l.id === value && String(l.price) === extra && validTime(l.at, now))
+    if (!item) throw Error('Лот устарел или изменился')
+    b.hidden ??= []
+    if (b.hidden.length >= 100) throw Error('Скрыто 100 лотов. Верните их через настройки.')
+    b.hidden = b.hidden.filter(([id]) => id !== item.id)
+    b.hidden.push([item.id, item.price])
     return
   }
   if (key === 'set') {
@@ -393,6 +499,8 @@ function apply(b, key, value, extra, arg, now) {
   // Пересчёт по сохранённым первичным данным, без переноса прежнего результата.
   b.lots = key === 'set' ? b.lots.filter((l) => l.series) : []
   save(b, [], now)
+  b.named = null
+  b.search = null
   b.coverage = null
   b.rotation = null
   b.elapsed = 0
@@ -416,11 +524,24 @@ export async function action(ctx, raw, source = 'direct') {
   const draft = source === 'message' && !text.startsWith('/') ? s.draft : ''
   if (source === 'message' && !text.startsWith('/')) {
     if (!draft) return null
-    cmd = draft === 'add' ? 'add' : 'set'
-    arg = cmd === 'add' ? text : draft + ' ' + text
+    cmd = draft === 'query' ? 'find' : draft === 'add' ? 'add' : 'set'
+    arg = cmd !== 'set' ? text : draft + ' ' + text
     ver = String(s.config)
   }
-  const [key, value, extra] = cmd.split(':')
+  let [key, value, extra] = cmd.split(':')
+  if (['lookup', 'pick'].includes(key)) return lookup(db, s, now(), cmd)
+  if (key === 'find') {
+    const term = arg.trim().toLowerCase()
+    if (!term || term.length > 80 || /[\u0000-\u001f]/.test(term))
+      return markup('Введите от 1 до 80 символов названия.', [[btn('Главная', 'home')]])
+    s = await db.change((b) => {
+      if (draft && (b.draft !== draft || String(b.config) !== ver)) return false
+      b.search = { term, ref: b.named || null, nonce: b.version + 1, at: b.named?.at || 0 }
+      b.draft = ''
+      return true
+    })
+    return lookup(db, s, now(), 'lookup:0')
+  }
   const guarded = [
     'pause',
     'resume',
@@ -431,12 +552,24 @@ export async function action(ctx, raw, source = 'direct') {
     'scope',
     'set',
     'remove',
+    'remember',
+    'hide',
+    'unhide',
+    'sort',
     'edit',
     'again',
     'scan'
   ].includes(key)
   if (guarded && (source === 'button' || ver != null) && ver !== String(s.config))
     return screen(s, 'home', now(), 'Кнопка устарела. Выберите действие заново.')
+  if (key === 'remember') {
+    const q = s.search
+    if (!q || String(q.nonce) !== extra || !validTime(q.at, now()))
+      return screen(s, 'home', now(), 'Список устарел')
+    const names = await restore(db, q.ref)
+    arg = names?.filter((n) => n.toLowerCase().includes(q.term)).sort()[Number(value)]
+    if (!arg) return screen(s, 'home', now(), 'Список устарел')
+  }
   if (key === 'scan' || key === 'again') {
     const ok = await worker.start('manual', key === 'again' ? value : '', extra || '', 0, s.config)
     cmd = 'status'
@@ -445,20 +578,27 @@ export async function action(ctx, raw, source = 'direct') {
       : 'Идёт проверка, лот устарел или действует ограничение источника.'
     s = await db.get()
   } else if (guarded) {
-    cmd = ['kind', 'set'].includes(key)
-      ? 'settings'
-      : ['pause', 'resume'].includes(key)
+    cmd =
+      key === 'hide'
         ? 'home'
-        : 'watch'
+        : key === 'sort'
+          ? value
+          : ['kind', 'set', 'unhide'].includes(key)
+            ? 'settings'
+            : ['pause', 'resume'].includes(key)
+              ? 'home'
+              : 'watch'
     try {
       s = await db.change((b) => {
         if ((ver != null && ver !== String(b.config)) || (draft && draft !== b.draft))
           throw Error('Форма устарела. Выберите действие заново.')
         if (key === 'edit') {
-          if (value !== 'add' && !Object.hasOwn(fields, value)) throw Error('Неизвестный параметр')
+          if (!['query', 'add'].includes(value) && !Object.hasOwn(fields, value))
+            throw Error('Неизвестный параметр')
           b.draft = value
         } else {
-          apply(b, key, value, extra, arg, now())
+          if (key === 'remember' && String(b.search?.nonce) !== extra) throw Error('Список устарел')
+          apply(b, key === 'remember' ? 'add' : key, value, extra, arg, now())
           b.draft = ''
           b.config++
         }
@@ -469,6 +609,7 @@ export async function action(ctx, raw, source = 'direct') {
         s = await db.get()
       }
       if (key === 'edit') cmd = 'prompt'
+      else if (key === 'hide') note = 'Лот скрыт до снижения цены. Вернуть можно в настройках.'
       else note = s.on ? 'Сохранено' : 'Сохранено · поиск на паузе'
     } catch (e) {
       note = /[А-Яа-я]/.test(e.message) ? e.message.slice(0, 120) : 'Не удалось сохранить. Повторите.'

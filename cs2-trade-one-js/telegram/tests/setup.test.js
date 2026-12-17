@@ -95,3 +95,18 @@ test('Официальный CLI с перенаправленным вывод�
     'app123'
   )
 })
+test('Смена ревизии в момент подтверждения и неопределённое расписание блокируют загрузку', async () => {
+  let calls = 0
+  const run = (cmd) => {
+    if (cmd === 'fetch') return ++calls === 1 ? snapshot : snapshot.replace('17', '18')
+    if (cmd === 'status') return calls === 1 ? status : status.replace('17', '18')
+    if (cmd === 'tasks') return tasks
+    if (cmd === 'push') calls++
+  }
+  await assert.rejects(() => deploy(run, async (app) => app))
+  assert.equal(calls, 2)
+  assert.throws(() => preflight(snapshot, status, tasks.split('Tasks run')[0]))
+  assert.throws(() => preflight(snapshot, status + '\n  + unintended  */2 * * * *  scan', tasks))
+  assert.throws(() => verified(after.replace('market-scan', 'other-market-scan')))
+  assert.throws(() => verified(after + '\nWarning: unknown status'))
+})

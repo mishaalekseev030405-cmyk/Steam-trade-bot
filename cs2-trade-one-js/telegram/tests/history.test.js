@@ -317,3 +317,186 @@ test('Страницы длинных имён укладываются в 60 00
   assert.deepEqual(await restore(r.db, ref), input)
   for (const x of r.kv.map.values()) assert.ok(Buffer.byteLength(JSON.stringify(x)) < 60000)
 })
+const command = (page, pattern) => {
+  const b = page.reply_markup.inline_keyboard.flat().find((x) => pattern.test(x.text))
+  assert.ok(b?.callback_data, pattern + ' в ' + page.text)
+  assert.ok(Buffer.byteLength(b.callback_data) <= 64)
+  return b.callback_data
+}
+test('Поиск по части названия в кэше проходит тысячи строк без запросов к рынку и добавляет точное имя', async () => {
+  const r = example([Array.from({ length: 1100 }, (_, i) => row(i, 5000 + i))])
+  await scan(r)
+  const before = r.calls.length
+  const home = await r.go('home')
+  const prompt = await r.go(command(home, /Поиск по названию/))
+  assert.match(prompt.text, /Введите/)
+  const { action } = await import('../tgcloud/lib/chat.js')
+  const response = await action({ db: r.db, worker: r.worker, now: r.now }, 'SERIES 1099', 'message')
+  const key = command(response, /1099 Case/)
+  const exact = await r.go(key)
+  assert.match(exact.text, /Series 1099 Case/)
+  const confirm = command(exact, /В мой список/)
+  await r.go(confirm)
+  assert.deepEqual((await r.db.get()).watch, [name(1099)])
+  await r.go('/find Series 1000')
+  await r.go(confirm)
+  assert.deepEqual((await r.db.get()).watch, [name(1099)])
+  const lots = await r.go('/find SERIES')
+  const second = await r.go(command(lots, /Далее/))
+  const card = await r.go(command(second, /Series/))
+  assert.match((await r.go(command(card, /Назад/))).text, /2\//)
+  assert.equal(r.calls.length, before)
+  r.add(301000)
+  assert.match((await r.go('/find Series')).text, /устарел|нет свежих/i)
+})
+test('Сортировка по точной доходности меняет очередь на экране и возвращается к разнице', async () => {
+  const r = example([[row(0), row(1, 10000)]])
+  r.fixtures['v2/full-history/1001'] = series(r, 1001, 180)
+  await scan(r)
+  const initial = await r.go('history')
+  assert.match(initial.reply_markup.inline_keyboard[0][0].text, /Series 0/)
+  const sorted = await r.go(command(initial, /По доходности/))
+  assert.match(sorted.reply_markup.inline_keyboard[0][0].text, /Series 1/)
+  assert.match(sorted.reply_markup.inline_keyboard[0][0].text, /%/)
+  const back = await r.go(command(sorted, /По разнице/))
+  assert.match(back.reply_markup.inline_keyboard[0][0].text, /Series 0/)
+})
+test('Скрывается только выбранный ID. Прежняя цена и рост остаются скрытыми, снижение возвращает карточку', async () => {
+  const r = example()
+  await scan(r)
+  const card = await r.go('item:1000:history:0:30000')
+  const cmd = command(card, /Скрыть до снижения цены/)
+  await r.go(cmd)
+  assert.equal((await r.results()).history.length, 0)
+  for (const [price, expected] of [
+    [30000, 0],
+    [30500, 0],
+    [29999, 1],
+    [30000, 1]
+  ]) {
+    r.parts[0][0][1] = price
+    await r.go('scan')
+    await r.flush()
+    assert.equal((await r.results()).history.length, expected)
+  }
+  await r.go(cmd)
+  assert.equal((await r.results()).history.length, 1)
+  await r.go(command(await r.go('item:1000:history:0:30000'), /Скрыть/))
+  await r.go(command(await r.go('settings'), /Вернуть скрытые/))
+  assert.equal((await r.results()).history.length, 1)
+})
+test('Разные задания одного снимка учитывают конкурента и при повторной сверке. Новая выгрузка независима', async () => {
+  for (const ask of [38000, 29999, 4900]) {
+    const r = lab([[row(0)], [['2000', ask, name(0), 10, 0, 0, '']]], 1)
+    r.orders.items = [{ price: 470, volume: 2, market_hash_name: name(0) }]
+    r.fixtures['v2/full-history/all'].history[name(0)] = 1000
+    r.fixtures['v2/full-history/1000'] = series(r, 1000)
+    assert.equal((await scan(r)).history.length, 1)
+    await r.go('scan')
+    await r.flush()
+    const v = await r.results()
+    assert.equal(v.history.length, 0)
+    const updated = v.raw.find((l) => l.id === '1000').scenario
+    assert.equal(updated.otherAsk, ask)
+    if (ask === 38000) assert.equal(updated.diff, 4199)
+    await r.go('again:1000:30000')
+    await r.flush()
+    assert.equal((await r.results()).history.length, 0)
+    r.manifest.time += 1
+    await r.go('again:1000:30000')
+    await r.flush()
+    assert.equal((await r.results()).history[0].scenario.otherAsk, null)
+    assert.equal(r.calls.filter((x) => x.endsWith('/1000')).length, 1)
+  }
+})
+test('Уже прочитанный более дешёвый лот ниже диапазона не даёт ложный сигнал в следующем задании', async () => {
+  const r = lab([[['2000', 4900, name(0), 10, 0, 0, '']], [row(0)]], 1)
+  r.orders.items = []
+  r.fixtures['v2/full-history/1000'] = series(r, 1000)
+  await scan(r)
+  await r.go('scan')
+  await r.flush()
+  const v = await r.results()
+  assert.equal(v.history.length, 0)
+  assert.equal(v.raw[0].scenario.otherAsk, 4900)
+})
+test('Пакетное чтение KV сохраняет порядок имён и обнаруживает пропущенные страницы', async () => {
+  const { pages, restore } = await import('../tgcloud/lib/candidates.js')
+  const r = example(),
+    input = Array.from({ length: 900 }, (_, i) => 'и'.repeat(90) + i)
+  const ref = await pages(r.db, 'fast', input)
+  const lengths = []
+  r.kv.getMany = async (keys, opt) => {
+    assert.deepEqual(opt, { consistent: true })
+    assert.ok(keys.length <= 100)
+    lengths.push(keys.length)
+    return Promise.all(keys.map((k) => r.kv.get(k)))
+  }
+  assert.deepEqual(await restore(r.db, ref), input)
+  assert.deepEqual(lengths, [ref.n])
+  r.kv.map.delete('cs2:v2:7/page/fast-1')
+  assert.equal(await restore(r.db, ref), null)
+})
+test('Некорректная дешёвая строка в другой валюте не возвращает скрытый лот', async () => {
+  const r = example()
+  await scan(r)
+  await r.go(command(await r.go('item:1000:history:0:30000'), /Скрыть/))
+  r.manifest.format.push('currency')
+  r.parts[0][0][1] = 20000
+  r.parts[0][0].push('USD')
+  await r.go('scan')
+  await r.flush()
+  assert.deepEqual((await r.db.get()).hidden, [['1000', 30000]])
+  r.parts[0][0][7] = 'RUB'
+  await r.go('scan')
+  await r.flush()
+  assert.equal((await r.results()).history.length, 1)
+})
+test('Сортировка по доходности и поиск точной заявки сохраняют тип карточки', async () => {
+  const r = lab([[row(0), row(1, 10000)]])
+  r.orders.items['11_0'].buy_order = 170
+  await scan(r)
+  const initial = await r.go('found')
+  assert.match(initial.reply_markup.inline_keyboard[0][0].text, /Series 0/)
+  const next = await r.go(command(initial, /По доходности/))
+  assert.match(next.reply_markup.inline_keyboard[0][0].text, /53%.*Series 1/)
+  const lookup = await r.go('/find Series 1')
+  const card = await r.go(command(lookup, /100 ₽/))
+  assert.match(card.text, /Заявка покупателя/)
+  assert.doesNotMatch(card.text, /Оценка по прошлым продажам/)
+  assert.match((await r.go(command(card, /Назад/))).text, /Поиск/)
+})
+test('В «Лотах» показана причина отказа и сумма после учёта конкурента без обещания покупки', async () => {
+  const r = example([[row(0), ['2000', 38000, name(0), 10, 0, 0, '']]])
+  r.fixtures['v2/full-history/all'].history[name(0)] = 1000
+  await scan(r)
+  const rejected = await r.go(command(await r.go('raw'), /300 ₽/))
+  for (const text of [/Ниже порога/, /379,99 ₽/, /41,99 ₽/, /Покупатель не подтверждён/])
+    assert.match(rejected.text, text)
+})
+test('Если исчезла страница кандидатов, остаются исходный лот и предупреждение без ложной оценки', async () => {
+  const r = example()
+  const get = r.kv.get.bind(r.kv)
+  r.kv.get = async (k, opt) => (k.endsWith('-pool-0') ? null : get(k, opt))
+  const v = await scan(r)
+  assert.deepEqual([v.history.length, v.found.length, v.raw.length], [0, 0, 1])
+  assert.match((await r.go('status')).text, /Очередь статистики устарела/)
+  assert.equal(r.calls.filter((x) => x.includes('full-history')).length, 0)
+})
+test('Два скрытых предложения возвращаются независимо при снижении только одного из них', async () => {
+  const r = lab([[row(0), row(1)]])
+  await scan(r)
+  for (const i of [0, 1]) {
+    const item = await r.go(command(await r.go('found'), new RegExp('Series ' + i)))
+    await r.go(command(item, /Скрыть/))
+  }
+  assert.equal((await r.results()).found.length, 0)
+  r.parts[0][1][1] = 29999
+  await r.go('scan')
+  await r.flush()
+  assert.deepEqual(
+    (await r.results()).found.map((l) => l.id),
+    ['1001']
+  )
+  assert.deepEqual((await r.db.get()).hidden, [['1000', 30000]])
+})

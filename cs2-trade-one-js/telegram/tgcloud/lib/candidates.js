@@ -35,10 +35,13 @@ export async function pages(db, key, values, ttl = 600) {
 }
 export async function restore(db, ref) {
   const all = []
-  for (let i = 0; i < (ref?.n || 0); i++) {
-    const part = await db.page(ref.key + '-' + i)
-    if (!part) return null
-    all.push(...part)
+  for (let i = 0; i < (ref?.n || 0); i += 16) {
+    const keys = Array.from({ length: Math.min(16, ref.n - i) }, (_, k) => ref.key + '-' + (i + k))
+    const batch = keys.length === 1 ? [await db.page(keys[0])] : await db.readPages(keys)
+    for (const part of batch) {
+      if (!part) return null
+      all.push(...part)
+    }
   }
   return all
 }
@@ -135,14 +138,26 @@ export async function collect(db, s, j, list, ids, now, below = []) {
     if (l.rival && ids.has(l.rival.id) && Number(ids.get(l.rival.id)) !== l.rival.price) delete l.rival
     add(l)
   }
-  const low = new Map(((await restore(db, j.below)) || []).map((x) => [x[0], x[1]]))
+  const low = new Map((await restore(db, j.target ? null : s.coverage?.below)) || [])
   for (const l of below) {
     const key = groupKey(l),
       prev = low.get(key)
-    if (!prev || prev.at !== l.at || prev.price > l.price) low.set(key, pair(l))
+    if (!prev || prev.snapshot !== l.snapshot || prev.at !== l.at || prev.price > l.price)
+      low.set(key, pair(l))
   }
-  if (below.length) j.below = await pages(db, prefix + '-below', [...low.entries()].slice(-7000))
+  if (below.length && !j.target)
+    s.coverage.below = await pages(db, prefix + '-below', [...low.entries()].slice(-7000))
   for (const l of list) add(l)
+  // Две ручные проверки могут прочитать разные части того же снимка.
+  // Обновляем и уже показанные карточки до обращения к истории.
+  const retained = new Map()
+  if (!j.target)
+    for (const l of s.lots) {
+      const key = groupKey(l)
+      if (!competing(l, low.get(key)) && !groups.get(key)?.some((x) => competing(l, x))) continue
+      if (!prices.has(l.id)) add(l)
+      if (l.series) retained.set(l.id, l)
+    }
   const minimum = []
   for (const [key, a] of groups) {
     const unique = [...new Map(a.map((x) => [x.id, x])).values()]
@@ -153,6 +168,10 @@ export async function collect(db, s, j, list, ids, now, below = []) {
     const rivals = active.flatMap((x) => (x.rival ? [x, x.rival] : [x]))
     if (low.has(key)) rivals.push(low.get(key))
     attachRival(best, rivals)
+    for (const l of active) {
+      const cached = retained.get(l.id)
+      if (cached && cached !== best) attachRival(cached, rivals)
+    }
     if (conflicts.has(best.id)) best.conflict = true
     if (!best.strict) {
       priority(best, guide.get(best.name), now)

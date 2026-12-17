@@ -58,6 +58,10 @@ export const initial = () => ({
   draft: '',
   lastTick: 0,
   historyCursor: '',
+  search: null,
+  named: null,
+  sort: 'diff',
+  hidden: [],
   started: 0
 })
 export function storage(kv, owner) {
@@ -98,6 +102,11 @@ export function storage(kv, owner) {
       if (data === undefined) return kv.get(path, { consistent: true })
       check(bytes(data) < 60000, 'Превышен размер очереди')
       return kv.set(path, data, { ttl })
+    },
+    readPages: async (ids) => {
+      const keys = ids.map((id) => key + '/page/' + id)
+      if (typeof kv.getMany === 'function') return kv.getMany(keys, { consistent: true })
+      return Promise.all(keys.map((path) => kv.get(path, { consistent: true })))
     },
     history: async (id, data) => {
       const path = key + '/sales/' + id
@@ -182,7 +191,8 @@ function choose(s, j, m, at, now) {
     const same = files.indexOf(j.target.file)
     return { part: same >= 0 ? same : j.target.part % total, files }
   }
-  if (!c || c.at !== at || c.signature !== signature || c.seen.length === total) {
+  const same = c?.at === at && c.signature === signature
+  if (!same || c.seen.length === total) {
     c = s.coverage = {
       at,
       signature,
@@ -190,7 +200,8 @@ function choose(s, j, m, at, now) {
       seen: [],
       failed: [],
       since: now,
-      stamp: j.id + '-' + j.step
+      stamp: same && c.stamp ? c.stamp : j.id + '-' + j.step,
+      below: same && c.below ? c.below : null
     }
   }
   if (!s.checked && !s.next && total > PARTS * 2) s.next = total - PARTS
@@ -376,7 +387,8 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
     const b = clone(lock),
       j = b.job,
       r = j.row
-    let requests = 0
+    let requests = 0,
+      observed = null
     const get = async (path) => {
       check(++requests <= 3, 'Лимит запросов')
       r.requests = (r.requests || 0) + 1
@@ -416,6 +428,15 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
         const update = clone(b)
         for (const key of ['watch', 'draft', 'request', 'config', 'on', 'started', 'lastTick'])
           update[key] = current[key]
+        update.sort = current.sort || 'diff'
+        update.search = current.search || null
+        update.hidden = current.hidden || []
+        if (observed && update.hidden.length) {
+          const prices = new Map(observed.filter((l) => !l.conflict).map((l) => [l.id, l.price]))
+          update.hidden = update.hidden.filter(
+            ([id, price]) => !prices.has(id) || prices.get(id) >= price
+          )
+        }
         update.version = current.version
         let wait = delay
         if (!wait && update.request) {
@@ -532,9 +553,10 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
           b.status = 'Данные устарели во время чтения'
           return commit()
         }
+        observed = [...lots, ...below]
         const isCurrent = b.coverage?.at === at && b.coverage.signature === [...files].sort().join(',')
         const snapshot = isCurrent ? b.coverage.stamp || String(at) : j.id + '-' + j.step
-        for (const l of [...lots, ...below]) {
+        for (const l of observed) {
           l.file = file
           l.snapshot = snapshot
         }
@@ -637,6 +659,7 @@ export function engine({ db, enqueue, fetcher, now, partsPerRun = PARTS }) {
           attachRival(l, competitors)
         }
         if (!j.verdict) await collect(db, b, j, list, ids, now(), below)
+        if (!j.target && j.names) b.named = { ...j.names, at }
         save(b, list, now(), j.target?.id)
         if (b.wait > now()) return end()
         if (ranked.length) {

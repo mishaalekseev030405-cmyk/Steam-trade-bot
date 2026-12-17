@@ -21,8 +21,9 @@ export function preflight(snapshot, status, tasks) {
     status.match(/^Local revision: (\d+)/m)?.[1] !== revision ||
     /Modified:|Deleted locally|Warning:|static|^[ \t]*[~-] /im.test(status) ||
     !synced(status) ||
+    (status.match(/^[ \t]*\+ /gm) || []).length !== 1 ||
     !/^\s*\+ market-scan\s+\*\/5 \* \* \* \*\s+scan\s*$/m.test(status) ||
-    !/^\s*Queue\s+pending 0\s+running 0\s+Schedules\s+\(none\)\s*(?:Tasks run in the environment this CLI is connected to\.)?\s*$/.test(
+    !/^\s*Queue\s+pending 0\s+running 0\s+Schedules\s+\(none\)\s*Tasks run in the environment this CLI is connected to\.\s*$/.test(
       tasks
     ) ||
     !synced(tasks)
@@ -31,17 +32,31 @@ export function preflight(snapshot, status, tasks) {
   return app
 }
 export function verified(tasks) {
-  const match = tasks.match(/market-scan\s+\*\/5 \* \* \* \*\s+scan\s+next: (.*?\d\d:\d\d UTC)/)
-  if (!match || !synced(tasks))
+  const match = tasks.match(
+    /^[ \t]*market-scan\s+\*\/5 \* \* \* \*\s+scan\s+next: ((?:(?:tomorrow|\d{4}-\d\d-\d\d) )?\d\d:\d\d UTC)\b/m
+  )
+  if (
+    !match ||
+    !synced(tasks) ||
+    /Warning:|Error:/i.test(tasks) ||
+    !tasks.includes('Tasks run in the environment this CLI is connected to.')
+  )
     throw Error('Код мог загрузиться, но активное расписание не подтверждено. Выполните npm run status.')
   return match[1]
 }
 export async function deploy(run, confirm) {
   run('login')
-  const check = () => preflight(run('fetch'), run('status'), run('tasks'))
-  const app = check()
+  const check = () => {
+    const snapshot = run('fetch'),
+      status = run('status')
+    const app = preflight(snapshot, status, run('tasks'))
+    return { app, revision: status.match(/^Local revision: (\d+)/m)[1] }
+  }
+  const { app, revision } = check()
   if ((await confirm(app)) !== app) throw Error('Подключение отменено до загрузки.')
-  if (check() !== app) throw Error('Привязка изменилась. Загрузка отменена.')
+  const latest = check()
+  if (latest.app !== app || latest.revision !== revision)
+    throw Error('Приложение или его ревизия изменились. Загрузка отменена.')
   run('push')
   return verified(run('tasks'))
 }

@@ -343,7 +343,9 @@ export function views(s, now) {
   const found = [],
     raw = [],
     estimates = []
+  const hidden = new Map(s.hidden || [])
   for (const l of s.lots) {
+    if (hidden.has(l.id) && l.price >= hidden.get(l.id)) continue
     const q = detail(l, s, now)
     if (q) (q.ok ? found : q.kind === 'history' ? estimates : raw).push(q)
   }
@@ -359,7 +361,7 @@ export function views(s, now) {
 export function save(s, lots, now, pinned = '') {
   const byId = new Map(s.lots.map((l) => [l.id, l]))
   for (const l of lots) byId.set(l.id, l)
-  const { found, history, raw } = views({ ...s, lots: [...byId.values()] }, now)
+  const { found, history, raw } = views({ ...s, hidden: [], lots: [...byId.values()] }, now)
   function retained(list, limit) {
     const best = list.slice(0, limit)
     const target = pinned && list.find((l) => l.id === pinned)

@@ -155,9 +155,11 @@ test('Сквозной путь SDK. Три части, 41 дешевый ID, ц
   t.mock.method(sdk.tasks, 'enqueue', r.env.enqueue)
   for (const k of ['get', 'set', 'add', 'compareAndSwap']) t.mock.method(sdk.kv, k, r.kv[k].bind(r.kv))
   const original = market.fixtures
+  const prior = { ...original }
   Object.assign(original, r.fixtures)
   t.after(() => {
     for (const k of Object.keys(r.fixtures)) delete original[k]
+    Object.assign(original, prior)
   })
   const m = { chat: { type: 'private', id: 7 }, from: { id: 7 }, message_id: 701, text: '/start' }
   let n = 800
