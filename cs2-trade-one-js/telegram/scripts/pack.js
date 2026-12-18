@@ -16,7 +16,7 @@ export const files = [
   'START_RU.txt',
   'PROGRESS_RU.md',
   'TEST_REPORT_RU.txt',
-  ...['check', 'connect', 'pack', 'public', 'rotation'].map((n) => 'scripts/' + n + '.js'),
+  ...['check', 'connect', 'pack', 'public', 'rotation', 'benchmark'].map((n) => 'scripts/' + n + '.js'),
   ...[
     'lab',
     'offline',
@@ -25,6 +25,7 @@ export const files = [
     'regression.test',
     'estimate.test',
     'history.test',
+    'coverage.test',
     'reliability.test',
     'search.test',
     'setup.test',

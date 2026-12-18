@@ -45,146 +45,276 @@ export async function restore(db, ref) {
   }
   return all
 }
-const rank = (l) => l.rank || 0
-// Резервируем как минимум треть бюджета для очереди без приоритета. Курсор
-// сдвигают только названия из очереди, даже если прайс поменял порядок.
-export function chooseNames(lots, watch, cursor, limit = QUOTA) {
-  const best = new Map()
-  for (const l of lots) {
-    const was = best.get(l.name)
-    if (!was || cheapest(l, was) < 0) best.set(l.name, l)
+// В KV на каждую часть сохраняются минимумы по вариантам, второй ID
+// и все подходящие точные заявки. Метаданные снимка общие для части.
+function pack(l) {
+  return [
+    l.name,
+    l.key,
+    l.id,
+    l.price,
+    l.float,
+    l.source,
+    l.realInstance,
+    l.previous,
+    l.tradableAt,
+    l.rival || null,
+    l.conflict || false,
+    l.bid ? [l.bid, l.volume, l.bidAt, !!l.strict] : null,
+    l.hint ? [l.hint, l.hintVolume, l.hintAt] : null
+  ]
+}
+function unpack(tuple, meta) {
+  const [
+    name,
+    key,
+    id,
+    price,
+    float,
+    source,
+    realInstance,
+    previous,
+    tradableAt,
+    rival,
+    conflict,
+    q,
+    h
+  ] = tuple
+  const l = {
+    ...meta,
+    name,
+    key,
+    id,
+    price,
+    float,
+    source,
+    realInstance,
+    previous,
+    tradableAt,
+    phase: '',
+    currency: 'RUB'
   }
-  const known = new Set(watch.filter((n) => best.has(n)))
-  const high = [...best.values()]
-    .filter((l) => !known.has(l.name) && rank(l) > 0)
-    .sort((a, b) => rank(b) - rank(a) || byId(a, b))
-  const reserve = Math.ceil(limit / 3)
-  for (const l of high.slice(0, Math.max(0, limit - known.size - reserve))) known.add(l.name)
-  const other = [...best.keys()].filter((n) => !known.has(n)).sort()
-  const start = other.findIndex((n) => n > cursor)
-  const rotated = start < 1 ? other : [...other.slice(start), ...other.slice(0, start)]
-  const fresh = rotated.filter((n) => !best.get(n).warm)
-  const room = Math.max(0, limit - known.size)
-  const chosen = [...new Set([...fresh.slice(0, Math.min(reserve, room)), ...rotated])].slice(0, room)
-  const names = [...known, ...chosen]
-  const order = new Map(names.map((n, i) => [n, i]))
-  const selected = lots
-    .filter((l) => order.has(l.name))
-    .sort((a, b) => order.get(a.name) - order.get(b.name) || cheapest(a, b))
-  return { selected, cursor: chosen.at(-1) || cursor }
+  if (q)
+    Object.assign(l, { bid: q[0], volume: q[1], bidAt: q[2], bidKey: key, bidName: name, strict: q[3] })
+  if (h) Object.assign(l, { hint: h[0], hintVolume: h[1], hintAt: h[2] })
+  if (rival) l.rival = rival
+  if (conflict) l.conflict = true
+  return l
 }
-export async function remember(db, s, j, now) {
-  if (!j.learned?.length) return
-  const merge = new Map()
-  for (const entry of [...((await restore(db, s.guide)) || []), ...j.learned]) {
-    if (validTime(entry[2], now, 3600000) && validTime(entry[3], now, 10800000)) {
-      merge.delete(entry[0])
-      merge.set(entry[0], entry)
-    }
-  }
-  s.guide = await pages(db, j.id + '-' + j.step + '-guide', [...merge.values()].slice(-360), 3600)
+function byGroup(map, l) {
+  const key = groupKey(l)
+  if (!map.has(key)) map.set(key, [])
+  map.get(key).push(l)
 }
-export function learn(j, info, l) {
-  const h = info.series
-  let base = 0
-  if (h && h.days >= 3 && h.n >= 10) base = h.n24 >= 3 ? Math.min(h.median7, h.median24) : h.median7
-  // Только подсказка для очереди. Решение всегда заново проверяет полную сводку.
-  j.learned ??= []
-  const item = [info.name, base, info.saved, info.statsAt, l.id, l.price]
-  j.learnedBytes = (j.learnedBytes || 0) + bytes(item) + 1
-  if (j.learnedBytes < 10500) j.learned.push(item)
-}
-function priority(l, h, now) {
-  l.rank = 0
-  l.warm = !!h && validTime(h[2], now, 3600000) && validTime(h[3], now, 10800000)
-  const before = l.warm && l.id === h[4] ? h[5] : l.previous
-  if (l.warm && h[1] > l.price) l.rank = 3000000 + Math.min(999999, Math.floor((h[1] * 10000) / l.price))
-  else if (before && before > l.price && before - l.price >= Math.ceil(before / 20)) {
-    l.rank = 2000000 + Math.floor((100000 * (before - l.price)) / before)
-  } else if (!l.warm && l.hint && validTime(l.hintAt, now)) {
-    // Ориентир используется только в порядке запросов.
-    l.rank = Math.min(999999, Math.floor((l.hint * 10000) / l.price))
-  }
-  if (l.rival && l.rival.price <= l.price) l.rank = 0
-}
+// При переполнении нельзя игнорировать потерянных конкурентов.
 export async function collect(db, s, j, list, ids, now, below = []) {
-  const old = await restore(db, j.pool)
-  if (!old) j.row.errors.push('Выборка кандидатов устарела')
-  const prefix = j.id + '-' + j.step
-  const names = new Set((await restore(db, j.names)) || [])
-  for (const l of list) names.add(l.name)
-  j.row.uniqueNames = names.size
-  j.names = await pages(db, prefix + '-names', [...names])
-  const guide = new Map(((await restore(db, s.guide)) || []).map((h) => [h[0], h]))
+  if (!list.length && !below.length) return
+  const { part, file, at, snapshot } = list[0] || below[0]
   const groups = new Map(),
-    prices = new Map(),
-    conflicts = new Set()
-  const add = (l) => {
-    if (!validTime(l.at, now)) return
-    const prev = prices.get(l.id)
-    if (prev && (prev.price !== l.price || prev.key !== l.key || prev.name !== l.name || prev.conflict))
-      conflicts.add(l.id)
-    prices.set(l.id, l)
-    const key = groupKey(l)
-    let a = groups.get(key)
-    if (!a) {
-      a = []
-      groups.set(key, a)
-    }
-    a.push(l)
-  }
-  for (const l of old || []) {
-    if (ids.has(l.id) && Number(ids.get(l.id)) !== l.price) conflicts.add(l.id)
-    if (l.rival && ids.has(l.rival.id) && Number(ids.get(l.rival.id)) !== l.rival.price) delete l.rival
-    add(l)
-  }
-  const low = new Map((await restore(db, j.target ? null : s.coverage?.below)) || [])
+    lows = new Map(),
+    data = []
+  for (const l of list) byGroup(groups, l)
   for (const l of below) {
     const key = groupKey(l),
-      prev = low.get(key)
-    if (!prev || prev.snapshot !== l.snapshot || prev.at !== l.at || prev.price > l.price)
-      low.set(key, pair(l))
+      prev = lows.get(key)
+    if (!prev || cheapest(l, prev) < 0) lows.set(key, l)
   }
-  if (below.length && !j.target)
-    s.coverage.below = await pages(db, prefix + '-below', [...low.entries()].slice(-7000))
-  for (const l of list) add(l)
-  // Две ручные проверки могут прочитать разные части того же снимка.
-  // Обновляем и уже показанные карточки до обращения к истории.
-  const retained = new Map()
-  if (!j.target)
-    for (const l of s.lots) {
-      const key = groupKey(l)
-      if (!competing(l, low.get(key)) && !groups.get(key)?.some((x) => competing(l, x))) continue
-      if (!prices.has(l.id)) add(l)
-      if (l.series) retained.set(l.id, l)
+  for (const [key, ls] of groups) {
+    ls.sort(cheapest)
+    const best = ls[0]
+    attachRival(best, [ls[1], lows.get(key), best.rival])
+    data.push(pack(best))
+    for (let i = 1; i < ls.length; i++) {
+      const l = ls[i]
+      if (l.strict) {
+        attachRival(l, [best, lows.get(key)])
+        data.push(pack(l))
+      } else if (i > 1) data.push([l.id, l.price])
     }
-  const minimum = []
-  for (const [key, a] of groups) {
-    const unique = [...new Map(a.map((x) => [x.id, x])).values()]
-    const latest = unique.reduce((m, l) => Math.max(m, l.at), 0)
-    const active = unique.filter((l) => l.at === latest).sort(cheapest)
-    const best = active[0]
-    if (!best) continue
+  }
+  for (const [k, l] of lows) data.push([k, l.id, l.price])
+  const prefix = j.id + '-' + j.step
+  j.blocks ??= []
+  if ((j.row.pageBytes += bytes(data)) > 6_000_000) throw Error('Лимит памяти очереди')
+  const ref = await pages(db, prefix + '-pool', data)
+  j.blocks.push({ ref, meta: { file, part, at, snapshot } })
+}
+export async function consolidate(db, s, j, now) {
+  const groups = new Map(),
+    seen = new Map(),
+    conflicts = new Set(),
+    low = new Map()
+  const r = j.row
+  const verify = (id, price, key) => {
+    const prior = seen.get(id)
+    if (prior && (price !== prior.price || (key && prior.key && key !== prior.key))) conflicts.add(id)
+    seen.set(id, { price, key: key || prior?.key })
+  }
+  const previous = j.target ? null : s.coverage?.below
+  if (previous?.schema === 22) {
+    const values = await restore(db, previous)
+    if (!values) return null
+    for (const [key, id, price, file] of values)
+      low.set(key, { id, price, file, at: s.coverage.at, snapshot: s.coverage.stamp })
+  }
+  const names = new Set()
+  for (const { ref, meta } of j.blocks) {
+    const data = await restore(db, ref)
+    if (!data) return null
+    for (const x of data) {
+      if (x.length === 2) {
+        verify(x[0], x[1])
+        continue
+      }
+      if (x.length === 3) {
+        const [key, id, price] = x
+        verify(id, price, key)
+        const old = low.get(key)
+        if (
+          !old ||
+          old.at < meta.at ||
+          (old.at === meta.at && (old.snapshot !== meta.snapshot || old.price > price))
+        )
+          low.set(key, { id, price, ...meta })
+        continue
+      }
+      const l = unpack(x, meta),
+        key = groupKey(l)
+      names.add(l.name)
+      verify(l.id, l.price, key)
+      if (l.rival) verify(l.rival.id, l.rival.price, key)
+      if (l.conflict) conflicts.add(l.id)
+      byGroup(groups, l)
+    }
+  }
+  r.uniqueNames = names.size
+  if (!j.target) {
+    const prefix = j.id + '-' + j.step
+    s.named = { ...(await pages(db, prefix + '-names', [...names])), at: r.at }
+    const current = [...low].filter(([, l]) => l.snapshot === s.coverage.stamp)
+    if (current.length) {
+      const rows = current.map(([key, l]) => [key, l.id, l.price, l.file])
+      if (bytes(rows) > 3000000) throw Error('Лимит памяти очереди')
+      s.coverage.below = { ...(await pages(db, prefix + '-low', rows)), schema: 22 }
+    }
+  }
+  const retained = new Map()
+  for (const l of s.lots) {
+    if (conflicts.has(l.id)) l.conflict = true
+    if (j.target || !l.series || !validTime(l.at, now)) continue
+    const key = groupKey(l)
+    if (!competing(l, low.get(key)) && !groups.get(key)?.some((x) => competing(l, x))) continue
+    retained.set(l.id, l)
+    if (!seen.has(l.id)) byGroup(groups, l)
+  }
+  const out = []
+  for (const [key, all] of groups) {
+    const latest = all.reduce((a, b) => (a.at > b.at ? a : b))
+    const active = [
+      ...new Map(
+        all.filter((l) => l.at === latest.at && l.snapshot === latest.snapshot).map((l) => [l.id, l])
+      ).values()
+    ].sort(cheapest)
     const rivals = active.flatMap((x) => (x.rival ? [x, x.rival] : [x]))
     if (low.has(key)) rivals.push(low.get(key))
-    attachRival(best, rivals)
+    const two = rivals.filter((x) => !conflicts.has(x.id)).sort(cheapest)
+    const top = two.length ? [two[0], two.find((x) => x.id !== two[0].id)] : []
     for (const l of active) {
-      const cached = retained.get(l.id)
-      if (cached && cached !== best) attachRival(cached, rivals)
-    }
-    if (conflicts.has(best.id)) best.conflict = true
-    if (!best.strict) {
-      priority(best, guide.get(best.name), now)
-      minimum.push(best)
+      if (conflicts.has(l.id)) l.conflict = true
+      if (l !== active[0] && !l.strict && !retained.has(l.id)) continue
+      attachRival(l, top)
+      if (retained.has(l.id)) attachRival(retained.get(l.id), top)
+      if ((l.strict || l === active[0]) && !l.conflict) out.push(l)
     }
   }
-  for (const l of [...list, ...s.lots]) if (conflicts.has(l.id)) l.conflict = true
-  const { selected } = chooseNames(minimum, s.watch, s.historyCursor || '', 140)
-  const first = new Map(),
-    rest = []
-  for (const l of selected)
-    if (first.has(l.name)) rest.push(l)
-    else first.set(l.name, l)
-  const pool = [...first.values(), ...rest].slice(0, 180)
-  j.pool = await pages(db, prefix + '-pool', pool)
+  r.conflicts = conflicts.size
+  return out
+}
+export function cacheValid(info, code, name, t) {
+  if (
+    !info ||
+    info.version !== 2 ||
+    info.currency !== 'RUB' ||
+    info.code !== code ||
+    info.name !== name ||
+    !Number.isSafeInteger(info.sales) ||
+    info.sales < 0 ||
+    !validTime(info.statsAt, t, 10800000) ||
+    !validTime(info.saved, t, 3600000) ||
+    info.statsAt > info.saved
+  )
+    return false
+  const h = info.series
+  if (!h) return h === null && info.inspected === true && validTime(info.saved, t, 300000)
+  const positive = (x) => Number.isSafeInteger(x) && x > 0
+  return (
+    h.schema === 2 &&
+    h.id === code &&
+    h.name === name &&
+    h.currency === 'RUB' &&
+    h.sales === info.sales &&
+    h.at === info.statsAt &&
+    validTime(h.calculatedAt, info.saved, 3600000) &&
+    h.calculatedAt >= h.at &&
+    validTime(h.calculatedAt, t, 3600000) &&
+    positive(h.n) &&
+    h.n <= 6000 &&
+    positive(h.days) &&
+    h.days <= Math.min(8, h.n) &&
+    Number.isSafeInteger(h.n24) &&
+    h.n24 >= 0 &&
+    h.n24 <= h.n &&
+    positive(h.median7) &&
+    (h.n24 ? positive(h.median24) : h.median24 === null) &&
+    positive(h.latest) &&
+    h.latest <= h.at &&
+    positive(h.oldest) &&
+    h.oldest <= h.latest &&
+    typeof h.partial === 'boolean'
+  )
+}
+function lane(g, watch, guide, t) {
+  if (watch.has(g.name)) return 'watch'
+  const previous = guide.get(g.name)
+  if (
+    g.lots.some(
+      (l) =>
+        l.strict ||
+        (l.previous && l.price <= l.previous * 0.95) ||
+        (previous &&
+          ((previous[2] === l.id && l.price <= previous[3] * 0.95) || previous[1] > l.price)) ||
+        (validTime(l.hintAt, t) && l.hint > l.price)
+    )
+  )
+    return 'priority'
+  return 'regular'
+}
+// Курсор передвигает только фактическая попытка. В каждой тройке первое
+// место получает обычное имя. Пустые полосы отдают места остальным.
+export function chooseNames(groups, s, guide, t, limit = QUOTA) {
+  const watch = new Set(s.watch),
+    queues = { watch: [], priority: [], regular: [] }
+  for (const g of groups) {
+    g.lane = lane(g, watch, guide, t)
+    queues[g.lane].push(g)
+  }
+  for (const key of Object.keys(queues)) {
+    const a = queues[key].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    const start = a.findIndex((g) => g.name > (s.cursors?.[key] || ''))
+    if (start > 0) queues[key] = [...a.slice(start), ...a.slice(0, start)]
+  }
+  const next = { watch: 0, priority: 0, regular: 0 },
+    out = []
+  for (let i = 0; i < limit; i++) {
+    const order =
+      i % 3 === 0
+        ? ['regular', 'watch', 'priority']
+        : i % 3 === 1
+          ? ['watch', 'priority', 'regular']
+          : ['priority', 'watch', 'regular']
+    const key = order.find((k) => next[k] < queues[k].length)
+    if (!key) break
+    out.push(queues[key][next[key]++])
+  }
+  return out
 }

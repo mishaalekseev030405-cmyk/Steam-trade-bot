@@ -143,6 +143,12 @@ test('Архив с несколькими страницами использу
   assert.ok(seen().has('v2/full-history/1109'))
   await r.go('scan')
   await r.flush()
+  assert.equal(seen().size, 60)
+  // Общая квота не сбрасывается повторным нажатием. Обновляем лоты в новом окне.
+  r.add(300000 - (r.now() % 300000))
+  r.manifest.time = r.orders.time = r.now() / 1000 - 1
+  await r.go('scan')
+  await r.flush()
   assert.equal(seen().size, 110)
   assert.ok((await r.db.get()).last.cacheHits > 0)
 })

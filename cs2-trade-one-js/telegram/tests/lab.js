@@ -15,6 +15,10 @@ export function memory() {
     async get(k) {
       return copy(map.get(k) ?? null)
     },
+    async getMany(keys) {
+      assert.ok(keys.length <= 100)
+      return Promise.all(keys.map((k) => this.get(k)))
+    },
     async set(k, v) {
       check(k, v)
       map.set(k, copy(v))

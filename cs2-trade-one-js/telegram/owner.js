@@ -23,6 +23,7 @@ export const modules = [
   'lib/rules.js',
   'lib/estimate.js',
   'lib/candidates.js',
+  'lib/quota.js',
   'lib/run.js',
   'lib/owner.js',
   'lib/platform.js'
