@@ -1,0 +1,77 @@
+{
+  "snapshotUTC": "2026-12-21T15:58:34.000Z",
+  "manifestParts": 110,
+  "authenticated": false,
+  "privateRequests": 0,
+  "parts": [
+    {
+      "index": 1,
+      "part": "17978687167523",
+      "rows": 10000,
+      "selected": 1167,
+      "withAsset": 820,
+      "bad": 0
+    },
+    {
+      "index": 56,
+      "part": "17978687300687",
+      "rows": 10000,
+      "selected": 669,
+      "withAsset": 667,
+      "bad": 0
+    },
+    {
+      "index": 110,
+      "part": "17978687427994",
+      "rows": 4000,
+      "selected": 830,
+      "withAsset": 830,
+      "bad": 0
+    }
+  ],
+  "sample": [
+    {
+      "name": "Dreams & Nightmares Case",
+      "source": "STEAM",
+      "offersInSample": 123,
+      "lowestKop": 5262,
+      "nextKop": 5263,
+      "sales7d": 6000,
+      "median7Kop": 5145,
+      "netDiffKop": -1095,
+      "passesThresholds": false
+    },
+    {
+      "name": "MAC-10 | Light Box (Minimal Wear)",
+      "source": "STEAM",
+      "offersInSample": 106,
+      "lowestKop": 5000,
+      "nextKop": 5000,
+      "sales7d": 145,
+      "median7Kop": 1093,
+      "netDiffKop": -4121,
+      "passesThresholds": false
+    },
+    {
+      "name": "M249 | Bock Blocks (Factory New)",
+      "source": "STEAM",
+      "offersInSample": 40,
+      "lowestKop": 12198,
+      "nextKop": 12198,
+      "sales7d": 4,
+      "median7Kop": 7852,
+      "skip": "Не хватает свежих завершённых продаж."
+    },
+    {
+      "name": "StatTrak™ Galil AR | Kami (Battle-Scarred)",
+      "source": "STEAM",
+      "offersInSample": 19,
+      "lowestKop": 12163,
+      "nextKop": 12163,
+      "sales7d": 16,
+      "median7Kop": 12059,
+      "skip": "Не хватает свежих завершённых продаж."
+    }
+  ],
+  "checkedUTC": "2026-12-21T16:00:18.749Z"
+}
