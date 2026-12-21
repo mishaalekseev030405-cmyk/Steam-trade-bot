@@ -62,9 +62,9 @@ function duration(q) {
       q.capitalDays +
       '–' +
       q.capitalMax +
-      ' дн. (7 защиты + около ' +
+      ' дн. Защита 7 дней, ожидание продажи около ' +
       q.waitDays +
-      ' до продажи + 7–8 до зачисления). Срок может увеличиться.'
+      ' дн., зачисление ещё 7–8 дней. Срок может увеличиться.'
   ].join('\n')
 }
 function reversal(r) {
@@ -125,14 +125,18 @@ function position(p, c, now) {
       : '',
     p.state === 'closed' ? 'Зачисление подтверждено ' + date(p.closed) : '',
     reversal(p.reversal),
-    open(p)
-      ? 'Занято ' +
+    open(p) && (p.state === 'settling' || p.reversal)
+      ? 'Вложено ' +
         money(risk(p)) +
-        ' · ориентир продажи ' +
-        money(p.proposed || p.ask) +
-        '\nОжидаемая разница ' +
-        money(p.expected)
-      : 'Зачисление ' + money(p.received) + ' · итог ' + money(p.result),
+        (p.state === 'settling' && p.saleGross ? ' · цена продажи ' + money(p.saleGross) : '')
+      : open(p)
+        ? 'Занято ' +
+          money(risk(p)) +
+          ' · ориентир продажи ' +
+          money(p.proposed || p.ask) +
+          '\nОжидаемая разница ' +
+          money(p.expected)
+        : 'Зачисление ' + money(p.received) + ' · итог ' + money(p.result),
     'Списание ' + money(p.paid) + ' · предел покупки ' + money(p.cap),
     !p.unlockAt && !p.creditDue && !p.reversal && p.until > now ? 'Удержание до ' + date(p.until) : '',
     step,
@@ -142,7 +146,7 @@ function position(p, c, now) {
     p.state === 'receiving' && p.stage === 2 && !p.asset
       ? 'Жду связь с точным ID предмета и снятие ограничений. Чужие предметы исключены.'
       : '',
-    open(p) && days >= c.stale
+    ['held', 'listed', 'listing', 'repricing'].includes(p.state) && days >= c.stale
       ? 'Долго в позиции. Можно ждать, изменить допустимый убыток в лимитах или остановить торговлю и проверить лот на площадке.'
       : ''
   ]

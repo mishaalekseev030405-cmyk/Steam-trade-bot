@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
-import { DAY, initialConfig, economics, plan, need } from './strategy.mjs'
+import { DAY, initialConfig, economics, plan, need, target, exitPrice } from './strategy.mjs'
 import { weeklySpread } from '../tgcloud/lib/estimate.js'
 import { parseAmount } from '../tgcloud/lib/rules.js'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -87,18 +87,13 @@ export function simulate(series, source, end) {
     past.set(name, q)
     if (time < start) continue
     const p = positions.get(name)
-    if (p) {
-      if (!p.release && time >= p.listed && price >= p.ask) {
-        p.net = economics(p.paid, p.ask, c).net
-        p.release = time + (source === 'STEAM' ? 8 * DAY : 1)
-      }
-      continue
-    }
+    if (p && (p.release || time < p.listed)) continue
     if (
-      price < 5000 ||
-      price > 50000 ||
-      positions.size >= c.count ||
-      used + price > c.budget + Math.min(0, pnl)
+      !p &&
+      (price < 5000 ||
+        price > 50000 ||
+        positions.size >= c.count ||
+        used + price > c.budget + Math.min(0, pnl))
     )
       continue
     const prior = q.filter((x) => x.time < time)
@@ -118,6 +113,20 @@ export function simulate(series, source, end) {
       spread7: weeklySpread(prior.map((x) => x.price)),
       median7: median(prior.map((x) => x.price)),
       median24: median(day.map((x) => x.price))
+    }
+    if (p) {
+      // Проверка выхода пользуется исключительно ценами, известными до следующей продажи.
+      try {
+        const q = target({ ...lot, currency: 'RUB', source, key: '1_0' }, h, null, time, 20, true)
+        p.ask = exitPrice({ ...p, entry: 0 }, q.gross, c, 0)
+      } catch {
+        continue
+      }
+      if (price >= p.ask) {
+        p.net = economics(p.paid, p.ask, c).net
+        p.release = time + (source === 'STEAM' ? 8 * DAY : 1)
+      }
+      continue
     }
     let r
     try {
@@ -197,7 +206,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     executableQuotes: false,
     cutoffUTC: new Date(end).toISOString(),
     assumptions:
-      '180 дней. Цена сделки вместо доступной оферты. Фиксированная цена выхода. Комиссия 10%. Без книги заявок, очереди, расходов и отмен. Непроданные не считаются прибылью.',
+      '180 дней. Цена сделки вместо доступной оферты. Переоценка после разблокировки только по прошлым продажам. Для Steam защита 7 дней, удержание 8 дней. Комиссия 10%. Без книги заявок, очереди, расходов и отмен. Непроданные не считаются прибылью.',
     samples: series.map(({ rows, ...x }) => ({
       ...x,
       rows: rows.length,

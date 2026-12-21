@@ -290,6 +290,7 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
     )
     const stage = Number(h.stage)
     if (stage === 5) return cancelBuy(p, op, h)
+    if (p.reversal || p.state === 'review') return p
     need([1, 2].includes(stage), 'Неизвестный статус покупки.')
     const paid = rub(h.paid)
     need(
@@ -350,11 +351,22 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
     need(positive(received) && received <= sold && sale.refund == null, 'Зачисление не подтверждено.')
     return { sold, received }
   }
+  function expectedCash(p, all) {
+    const base = p.saleBase ?? p.walletBase
+    if (Number.isSafeInteger(base)) return base + walletNet(all)
+    // В ранней версии сохранялся только остаток перед покупкой. Считать его базой
+    // можно лишь без пересечения с другой сделкой. Иначе сверка остаётся открытой.
+    if (all.some((q) => q.custom !== p.custom && (!q.closed || q.closed >= p.created))) return null
+    if (!Number.isSafeInteger(p.cashBefore) || !positive(p.paid)) return null
+    return p.cashBefore - p.paid
+  }
   function verifiedCredit(p, ops, own, funds) {
     const all = j.all()
     // Сумма до выставления плюс подтверждённые операции бота между выставлением и сверкой.
     // При неподтверждённом стороннем движении средств не закрываем позицию по одному таймеру.
-    const expected = (p.saleBase ?? p.walletBase) + walletNet(all) + p.pendingCredit
+    const current = expectedCash(p, all)
+    if (current === null) return false
+    const expected = current + p.pendingCredit
     let otherMature = 0,
       otherHeld = 0
     for (const q of all) {
@@ -370,7 +382,7 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
       )
         otherMature += q.pendingCredit
     }
-    return funds.hold === otherHeld && (funds.cash === expected || funds.cash === expected + otherMature)
+    return funds.hold === otherHeld && funds.cash === expected + otherMature
   }
   async function settle(p, sale, ops, own) {
     if (p.reversal) return review(p, 'Стадия отменённой сделки изменилась. Требуется сверка.')
@@ -398,7 +410,11 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
     const { sold, received } = saleFigures(p, sale)
     p = changed(
       p,
-      { pendingCredit: received, expected: received - p.paid - p.entry - (p.exitCost ?? 0) },
+      {
+        saleGross: sold,
+        pendingCredit: received,
+        expected: received - p.paid - p.entry - (p.exitCost ?? 0)
+      },
       'sale.amount'
     )
     if (creditDue > now() || !delivered(sale, now()) || own.some((x) => String(x.item_id) === p.listing))
@@ -516,10 +532,9 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
       } else known = false
     }
     const prior = j.all().filter((x) => x.custom !== p.custom)
+    const baseline = expectedCash(p, [...prior, { ...p, reversal: null }])
     const cashVerified =
-      known &&
-      funds.hold === 0 &&
-      funds.cash === (p.saleBase ?? p.walletBase) + walletNet(prior) - p.paid + compensation
+      known && baseline !== null && funds.hold === 0 && funds.cash === baseline + compensation
     const reversal = {
       side: 'sell',
       returnedTo,
@@ -625,6 +640,20 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
         )
       }
       if (now() < p.unlockAt) return p
+      const fresh = await api.info(p.custom)
+      need(
+        fresh &&
+          same(fresh, p.lot) &&
+          fresh.currency === 'RUB' &&
+          isSelf(fresh) &&
+          id(fresh.item_id) === p.lot.id &&
+          Number(fresh.stage) === 2 &&
+          rub(fresh.paid) === p.paid,
+        'Перед выставлением статус покупки не подтвердился.'
+      )
+      if (seconds(fresh.settlement) > now())
+        return j.update(p, { unlockAt: seconds(fresh.settlement) }, 'steam.extended')
+      need(delivered(fresh, now()), 'Нет подтверждения окончания защиты.')
       const proof = await api.steamProof(p)
       need(
         proof?.asset === p.asset && proof.trade === p.steamTrade && proof.time === p.tradeAt,

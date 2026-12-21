@@ -134,6 +134,11 @@ test('Истёкший таймер не заменяет квитанцию, о
   await l.worker.cycle()
   assert.equal(l.posted.length, 1)
   l.competitor = 46000
+  l.info.settlement = (l.now() + DAY) / 1000
+  await l.worker.cycle()
+  assert.equal(l.posted.length, 1)
+  assert.equal(l.position().unlockAt, l.now() + DAY)
+  l.t.value += DAY + 60000
   await l.worker.cycle()
   assert.equal(l.posted.length, 2)
 })
@@ -255,4 +260,168 @@ test('Отмена продажи. Проверяются новый ID возв
   assert.equal(stats(l).invested, 30000)
   assert.equal(l.posted.length, 2)
   assert.match(await card(l), /возвращён вам/i)
+})
+test('Время принятого оффера Steam используется при точном совпадении, более поздняя проверка не сдвигает дату', async (t) => {
+  const l = laboratory(t, 'STEAM')
+  l.activate()
+  await l.buy()
+  l.info.trade_id = '45678'
+  await l.sync()
+  l.t.value += 99000
+  l.receive()
+  const accepted = l.now() + 9000
+  l.t.value += 65000
+  const offer = {
+    tradeofferid: '45678',
+    tradeid: '99999',
+    time_updated: accepted / 1000,
+    trade_offer_state: 3
+  }
+  l.pages = (q) => (q.tradeofferid ? { response: { offer } } : { response: { trades: l.steamHistory } })
+  await assert.rejects(l.sync(), /оффер/)
+  assert.equal(l.position().receivedAt, undefined)
+  offer.tradeid = '98765'
+  l.info.trade_id = null
+  await l.sync()
+  l.restart()
+  assert.equal(l.position().receiptSource, 'offer')
+  assert.equal(l.position().receivedAt, accepted)
+  assert.equal(l.position().unlockAt, accepted + 7 * DAY)
+  assert.match(await card(l), new RegExp('Получен ' + samara(accepted)))
+})
+test('До покупки в карточке есть объём, срок, прогноз после защиты и стресс чистой разницы', (t) => {
+  const l = laboratory(t, 'STEAM')
+  l.activate()
+  const ui = mobile({ api: l.api, j: l.j, worker: l.worker, now: l.now, state: () => l.search })
+  const m = ui.decorate({
+    text: l.lot.name,
+    reply_markup: { inline_keyboard: [[{ text: 'Ещё раз', callback_data: 'again:1000' }]] }
+  })
+  assert.match(m.text, /38 продаж · разброс 0,00%/)
+  assert.match(m.text, /После разблокировки ориентир 405,00 ₽/)
+  assert.match(m.text, /15–16 дн/)
+  assert.match(m.text, /ещё на 10% 28,05 ₽/)
+})
+test('Баланс до срока, частичное зачисление и лишнее поступление не подтверждают прибыль', async (t) => {
+  const l = await listed(t)
+  const amount = transfer(l)
+  await l.sync()
+  const due = l.position().creditDue
+  l.ops[1].settlement = 0
+  l.t.value += 7 * DAY + 1000
+  l.cash = 700 + amount / 100
+  l.hold = 0
+  await l.sync()
+  assert.equal(l.position().creditDue, due)
+  assert.equal(l.position().state, 'settling')
+  l.t.value = due
+  for (const [delta, hold] of [
+    [-1, 0],
+    [0, 1],
+    [1, 0],
+    [0, amount]
+  ]) {
+    l.cash = (70000 + amount + delta) / 100
+    l.hold = hold / 100
+    await l.sync()
+    assert.equal(stats(l).actual, 0)
+    assert.equal(stats(l).invested, 30000)
+    assert.equal(l.position().state, 'settling')
+  }
+  l.hold = 0
+  delete l.ops[1].settlement
+  await l.sync()
+  assert.equal(l.position().state, 'settling')
+  l.ops[1].settlement = 0
+  await l.sync()
+  assert.equal(l.position().result, amount - 30000)
+})
+test('Две одновременные продажи. Одного зачисления недостаточно для неоднозначной пары', async (t) => {
+  const l = await listed(t)
+  const amount = transfer(l),
+    p = l.position()
+  await l.sync()
+  const first = l.position()
+  const second = l.j.reserve({
+    c: l.j.config(),
+    lot: { ...l.lot, id: '1001', name: 'Series 1 Case' },
+    quote: { cost: 30000, gross: p.ask, diff: amount - 30000, pass: true },
+    prior: [],
+    cash: 70000,
+    custom: 'another'
+  })
+  const q = l.j.update(second, {
+    state: 'settling',
+    asset: '889',
+    listing: '2001',
+    paid: 30000,
+    ask: p.ask,
+    proposed: null,
+    reserve: 0,
+    pending: null,
+    unknown: false,
+    creditDue: first.creditDue,
+    pendingCredit: amount,
+    transferredAt: l.now(),
+    saleBase: first.saleBase
+  })
+  const other = { market_hash_name: q.lot.name }
+  l.ops.push(
+    { ...l.ops[0], ...other, custom_id: q.custom, item_id: '1001' },
+    { ...l.ops[1], ...other, item_id: '2001' }
+  )
+  l.cash = (40000 + amount) / 100
+  l.hold = 0
+  l.t.value += 8 * DAY
+  l.j.stop()
+  await l.worker.cycle([])
+  assert.equal(stats(l).actual, 0)
+  assert.equal(stats(l).invested, 60000)
+  l.cash = (40000 + amount * 2) / 100
+  await l.worker.cycle([])
+  assert.equal(stats(l).actual, 2 * (amount - 30000))
+  assert.equal(stats(l).invested, 0)
+  assert.equal(stats(l).available, 90000)
+})
+test('После отката к прежнему формату позиция без новой точки отсчёта сверяется по остатку перед покупкой', async (t) => {
+  const l = await listed(t)
+  l.j.update(l.position(), { walletBase: undefined, saleBase: undefined })
+  const amount = transfer(l)
+  await l.sync()
+  l.t.value += 8 * DAY
+  l.cash = (70000 + amount) / 100
+  l.hold = 0
+  await l.sync()
+  assert.equal(l.position().state, 'closed')
+})
+test('Возврат с удержанным штрафом. Расхождение в копейку сохраняет вложение, подтверждение уменьшает дневной и общий лимиты', async (t) => {
+  const l = await bought(t)
+  await l.sync()
+  l.inventory = []
+  l.steamHistory[0].status = 6
+  l.steamHistory[0].assets_received[0].rollback_new_assetid = '444'
+  for (const [row, multiplier] of [
+    [l.ops[0], 100],
+    [l.info, 1]
+  ]) {
+    row.stage = '5'
+    row.causer = 'buyer'
+    row.refund = {
+      seller: { currency: 'RUB', refund_id: '5555', amount: 45 * multiplier },
+      market: { currency: 'RUB', refund_id: '5556', amount: 30 * multiplier }
+    }
+  }
+  l.cash = 924.99
+  await l.sync()
+  assert.equal(l.position().state, 'review')
+  assert.equal(stats(l).actual, 0)
+  assert.equal(stats(l).invested, 30000)
+  l.cash = 925
+  await l.sync()
+  assert.equal(l.position().state, 'refund')
+  assert.equal(stats(l).actual, -7500)
+  assert.equal(stats(l).loss, 7500)
+  assert.equal(stats(l).available, 82500)
+  l.restart()
+  assert.equal(stats(l).actual, -7500)
 })

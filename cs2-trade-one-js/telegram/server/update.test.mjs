@@ -24,7 +24,16 @@ test('Проигрывание не использует цены из буду�
   const name = 'Series 0 Case',
     end = 1800000000000
   const past = Array.from({ length: 35 }, (_, i) => [end - (35 - i) * 12000000, 45000])
-  const series = [{ name, rows: [...past, [end, 30000], [end, 500000], [end + 9 * DAY, 49000]] }]
+  const duringLock = Array.from({ length: 35 }, (_, i) => [end + 3 * DAY + i * 9500000, 45000])
+  const series = [
+    { name, rows: [...past, [end, 30000], [end, 500000], ...duringLock, [end + 8 * DAY, 49000]] }
+  ]
+  const noFresh = simulate(
+    [{ name, rows: [...past, [end, 30000], [end + 8 * DAY, 49000]] }],
+    'STEAM',
+    end + 18 * DAY
+  )
+  assert.equal(noFresh.unsold, 1)
   const r = simulate(series, 'STEAM', end),
     later = simulate(series, 'STEAM', end + 10 * DAY)
   assert.equal(r.entered, 1)
@@ -37,7 +46,7 @@ test('Проигрывание не использует цены из буду�
   assert.ok(r.decisions.every((x) => x.lastKnown < x.time))
   const sold = simulate(series, 'STEAM', end + 18 * DAY)
   assert.equal(sold.settled, 1)
-  assert.equal(sold.modelClosedKop, 6450)
+  assert.equal(sold.modelClosedKop, 8475)
 })
 test('Обновление на копии. Реальный процесс Node с имитацией systemctl и Telegram. Откат не теряет резерв', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'vps-upgrade-')),
@@ -67,7 +76,7 @@ test('Обновление на копии. Реальный процесс Node
     cpSync(resolve(d), src + '/' + d, { recursive: true })
   if (process.env.OLD_TORGASH_SOURCE) {
     const old = process.env.OLD_TORGASH_SOURCE
-    for (const d of ['tgcloud', 'server/run.mjs', 'package.json'])
+    for (const d of ['tgcloud', 'server', 'package.json'])
       cpSync(join(old, d), app + '/' + d, { recursive: true })
   } else writeFileSync(app + '/server/run.mjs', 'if (process.argv[1]) setInterval(()=>{},1000)')
   const original = readFileSync(app + '/server/run.mjs', 'utf8')
