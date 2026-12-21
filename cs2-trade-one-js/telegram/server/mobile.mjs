@@ -34,7 +34,7 @@ const limits = (c) =>
   )
 const route = (c) =>
   c.route === 'STEAM'
-    ? 'Steam • нужен MarketApp онлайн с продажами и подтверждениями. Примите обмен за 5 минут. Защита около 7 дней. При продаже подтвердите передачу за 5 минут. Зачисление через 7–8 дней.'
+    ? 'Steam • нужен личный ключ Steam Web API для чтения истории на VPS и MarketApp онлайн с продажами и подтверждениями. Примите обмен за 5 минут. Защита около 7 дней. При продаже подтвердите передачу за 5 минут. Зачисление через 7–8 дней.'
     : c.route === 'ALFASKIN'
       ? 'Альфаскины • цифровой предмет. Нужен связанный аккаунт Alfaskins. Подтвердите выставление на Alfaskins, если запрошено. Нет вывода в Steam.'
       : 'Выберите Steam или Альфаскины.'
@@ -57,7 +57,7 @@ function position(p, c, now) {
   const step =
     p.state === 'receiving'
       ? p.lot.source === 'STEAM'
-        ? 'Проверьте Steam и MarketApp. До снятия защиты продать нельзя.'
+        ? 'Проверьте Steam и MarketApp. Жду историю обмена с новым ID. До снятия защиты продать нельзя.'
         : 'Проверьте получение в Alfaskins.'
       : p.state === 'transfer'
         ? 'Срочно проверьте передачу в MarketApp и Steam.'
@@ -68,6 +68,7 @@ function position(p, c, now) {
     p.lot.name + ' · ' + p.lot.source,
     'Лот ' + p.lot.id + ' · ' + names[p.state],
     p.asset ? 'Подтверждённый asset ID ' + p.asset : '',
+    p.steamTrade ? 'Подтверждённый обмен Steam № ' + p.steamTrade : '',
     p.listing ? 'Продажа № ' + p.listing : '',
     'Создано ' + date(p.created) + ' · ' + days + ' дн.',
     open(p)
@@ -83,6 +84,10 @@ function position(p, c, now) {
     step,
     p.unknown ? 'Нет окончательного подтверждения. Повторный запрос заблокирован.' : '',
     p.message,
+    p.actualFee != null ? 'Фактическая комиссия ' + money(p.actualFee) : '',
+    p.state === 'receiving' && p.stage === 2 && !p.asset
+      ? 'Жду связь с точным ID предмета и снятие ограничений. Чужие предметы исключены.'
+      : '',
     open(p) && days >= c.stale
       ? 'Долго в позиции. Можно ждать, изменить допустимый убыток в лимитах или остановить торговлю и проверить лот на площадке.'
       : ''
@@ -99,6 +104,7 @@ export function mobile({ api, j, worker, now, state }) {
     return show(
       [
         'Торгаш · ' + mode(c),
+        c.changedFee ? 'Фактическая комиссия отличается. Укажите её заново в лимитах.' : '',
         note,
         api.ready
           ? 'Ключ настроен. Баланс проверяется на площадке.'
@@ -344,6 +350,7 @@ export function mobile({ api, j, worker, now, state }) {
       if (lot) {
         const c = j.config()
         let text = '\n\nТорговля · ' + mode(c) + '\n' + route({ route: lot.source })
+        if (!lot.offerAsset) text += '\nНет исходного ID предмета. Автопокупка запрещена.'
         if (lot.source !== c.route) text += '\nЭтот способ не включён.'
         if (c.fee == null || !c.budget || !c.perName || !c.perBuy) text += '\nУкажите комиссию и лимиты.'
         else

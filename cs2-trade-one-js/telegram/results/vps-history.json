@@ -1,0 +1,121 @@
+{
+  "hypothetical": true,
+  "realHistoricalSales": true,
+  "executableQuotes": false,
+  "cutoffUTC": "2026-12-21T10:27:00.000Z",
+  "assumptions": "180 дней. Цена сделки вместо доступной оферты. Фиксированная цена выхода. Комиссия 10%. Без книги заявок, очереди, расходов и отмен. Непроданные не считаются прибылью.",
+  "samples": [
+    {
+      "name": "Glock-18 | Moonrise (Minimal Wear)",
+      "id": "10414",
+      "asOf": 1797849032000,
+      "sha256": "02aa7ddeb846049ab089f51e082bbf1f6a540a785f2419385267cc91bd7561f7",
+      "rows": 6000,
+      "firstUTC": "2025-10-05T09:30:12.000Z"
+    },
+    {
+      "name": "Glock-18 | Water Elemental (Field-Tested)",
+      "id": "1074",
+      "asOf": 1797848854000,
+      "sha256": "967dafc8b5521994a31060a2fbb722cae1553917b5894ee56dd2410f7c06d6fc",
+      "rows": 6000,
+      "firstUTC": "2026-05-28T05:51:43.000Z"
+    },
+    {
+      "name": "AWP | Worm God (Factory New)",
+      "id": "15069",
+      "asOf": 1797849173000,
+      "sha256": "c07fb90d2d2b393a9e2c983c4b2a190cb857b939eaefda7f1fd96143dfe8f002",
+      "rows": 6000,
+      "firstUTC": "2025-03-09T13:06:36.000Z"
+    },
+    {
+      "name": "Prisma Case",
+      "id": "39",
+      "asOf": 1797848820000,
+      "sha256": "feb1992ef4245c0ea01311b649205ebcde75fa63419bd76c067fae92871e4473",
+      "rows": 6000,
+      "firstUTC": "2026-11-10T17:15:27.000Z"
+    },
+    {
+      "name": "Revolution Case",
+      "id": "462085",
+      "asOf": 1797850128000,
+      "sha256": "ea5a5e255557dcc67c25519d1410c5ffecd5a38c7eae18bde553a0e50cd4b45f",
+      "rows": 6000,
+      "firstUTC": "2026-12-18T16:11:57.000Z"
+    },
+    {
+      "name": "Glove Case",
+      "id": "524",
+      "asOf": 1797848838000,
+      "sha256": "f39317435572ad563d9d234a480605fd4944eb5fc970f856446659347fd73a92",
+      "rows": 6000,
+      "firstUTC": "2026-10-30T13:15:43.000Z"
+    },
+    {
+      "name": "Desert Eagle | Serpent Strike (Minimal Wear)",
+      "id": "686142",
+      "asOf": 1797850350000,
+      "sha256": "e4177ff55e4a16dd2b1f02630c762ab2ec0496eaf08d755807d993fe96a66642",
+      "rows": 6000,
+      "firstUTC": "2026-01-31T07:10:34.000Z"
+    },
+    {
+      "name": "AK-47 | Slate (Field-Tested)",
+      "id": "8799",
+      "asOf": 1797848972000,
+      "sha256": "3765637c7917425f4b120600858d3eb6794758d03fae967859057fee3b4c5d17",
+      "rows": 6000,
+      "firstUTC": "2026-06-05T18:47:11.000Z"
+    },
+    {
+      "name": "P250 | Contaminant (Field-Tested)",
+      "id": "9009",
+      "asOf": 1797848977000,
+      "sha256": "269cba15a43432c9a6fb0b791494e001e04319e4921c4b49da295edaae9ace13",
+      "rows": 6000,
+      "firstUTC": "2024-04-13T16:47:06.000Z"
+    },
+    {
+      "name": "AWP | Acheron (Field-Tested)",
+      "id": "9784",
+      "asOf": 1797849003000,
+      "sha256": "e50aaa89b2fcabcf5f64c53230db7a84df0a83e8e23287bf0095163c65e9c8f4",
+      "rows": 6000,
+      "firstUTC": "2026-08-06T09:49:06.000Z"
+    }
+  ],
+  "runs": [
+    {
+      "source": "STEAM",
+      "checked": 22041,
+      "skipped": 4,
+      "entered": 0,
+      "settled": 0,
+      "unsold": 0,
+      "unsettled": 0,
+      "tiedKop": 0,
+      "peakKop": 0,
+      "modelClosedKop": 0,
+      "ifOpenWorthZeroKop": 0,
+      "positions": [],
+      "decisions": []
+    },
+    {
+      "source": "ALFASKIN",
+      "checked": 22041,
+      "skipped": 4,
+      "entered": 0,
+      "settled": 0,
+      "unsold": 0,
+      "unsettled": 0,
+      "tiedKop": 0,
+      "peakKop": 0,
+      "modelClosedKop": 0,
+      "ifOpenWorthZeroKop": 0,
+      "positions": [],
+      "decisions": []
+    }
+  ]
+}

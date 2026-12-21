@@ -259,16 +259,24 @@ async function main() {
   if (!/^[a-f0-9]{32}$/.test(setupCode || '')) throw Error('SETUP_CODE не настроен')
   const api = botAPI(process.env.BOT_TOKEN)
   const kv = openKV(process.env.DB_FILE || '/var/lib/torgash/bot.sqlite')
-  let stopped = false
+  let stopped = false,
+    channelReadyUntil = 0
   const pace = pacer()
-  const exchange = market({ key: credentials(), pace })
+  const exchange = market({ key: credentials(), steamKey: credentials('steam'), pace })
   const fetcher = async (url, options) => {
     await pace()
     const r = await marketFetch(url, options)
     if (r.status === 429 || r.headers.get('retry-after')) pace.hold(delay(r.headers.get('retry-after')))
     return r
   }
-  const app = createApp({ kv, api, setupCode, exchange, fetcher, canRun: () => !stopped })
+  const app = createApp({
+    kv,
+    api,
+    setupCode,
+    exchange,
+    fetcher,
+    canRun: () => !stopped && Date.now() < channelReadyUntil
+  })
   const bot = await api('getMe')
   const webhook = await api('getWebhookInfo')
   if (webhook.url) throw Error('Есть активный webhook. Отключите прежнюю установку перед запуском.')
@@ -276,7 +284,13 @@ async function main() {
   console.log(
     app.owner() ? 'Владелец привязан' : 'Ожидается личная привязка. Код находится в терминале установки.'
   )
-  kv.set('vps:ready', { pid: process.pid, version: 3, at: Date.now(), key: exchange.ready })
+  kv.set('vps:ready', {
+    pid: process.pid,
+    version: 3,
+    at: Date.now(),
+    key: exchange.ready,
+    steam: exchange.steamReady
+  })
   for (const signal of ['SIGTERM', 'SIGINT'])
     process.once(signal, () => {
       stopped = true
@@ -291,6 +305,7 @@ async function main() {
           limit: 40,
           allowed_updates: ['message', 'callback_query']
         })
+        if (updates.length) channelReadyUntil = 0
         for (const update of updates) {
           if (stopped) break
           if (!Number.isSafeInteger(update.update_id)) continue
@@ -302,7 +317,9 @@ async function main() {
           offset = Math.max(offset, update.update_id + 1)
           kv.set('vps:offset', offset)
         }
+        if (updates.length < 40) channelReadyUntil = Date.now() + 42000
       } catch (e) {
+        channelReadyUntil = 0
         if (e.status === 409) console.warn('Обнаружен другой запущенный экземпляр бота.')
         else console.warn('Соединение с Telegram временно недоступно.')
         await sleep(Math.max(3, e.retry || (e.status === 409 ? 60 : 5)) * 1000)

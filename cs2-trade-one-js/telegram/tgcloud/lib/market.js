@@ -215,7 +215,15 @@ export function select(rows, m, part, s, now) {
       const low = price < s.f.min
       if (low) skip('Цена или бюджет')
       const target = low ? below : lots
+      const rawAsset = row[fields.asset]
+      const offerAsset =
+        ['STEAM', 'ALFASKIN'].includes(source) &&
+        (typeof rawAsset === 'string' || Number.isSafeInteger(rawAsset)) &&
+        /^[1-9]\d{0,23}$/.test(String(rawAsset))
+          ? String(rawAsset)
+          : null
       target.push({
+        ...(offerAsset ? { offerAsset } : {}),
         source,
         previous: Number.isSafeInteger(previous) && previous > 0 ? previous : null,
         id,

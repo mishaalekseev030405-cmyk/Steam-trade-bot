@@ -61,7 +61,8 @@ function pack(l) {
     l.rival || null,
     l.conflict || false,
     l.bid ? [l.bid, l.volume, l.bidAt, !!l.strict] : null,
-    l.hint ? [l.hint, l.hintVolume, l.hintAt] : null
+    l.hint ? [l.hint, l.hintVolume, l.hintAt] : null,
+    ...(l.offerAsset ? [l.offerAsset] : [])
   ]
 }
 function unpack(tuple, meta) {
@@ -78,7 +79,8 @@ function unpack(tuple, meta) {
     rival,
     conflict,
     q,
-    h
+    h,
+    offerAsset
   ] = tuple
   const l = {
     ...meta,
@@ -94,6 +96,7 @@ function unpack(tuple, meta) {
     phase: '',
     currency: 'RUB'
   }
+  if (offerAsset) l.offerAsset = offerAsset
   if (q)
     Object.assign(l, { bid: q[0], volume: q[1], bidAt: q[2], bidKey: key, bidName: name, strict: q[3] })
   if (h) Object.assign(l, { hint: h[0], hintVolume: h[1], hintAt: h[2] })

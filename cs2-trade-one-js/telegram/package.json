@@ -17,7 +17,9 @@
     "pack": "node scripts/pack.js",
     "status": "node scripts/connect.js --status",
     "test:rotation": "node scripts/rotation.js",
-    "coverage": "node --import ./tests/offline.js --experimental-test-coverage --test-coverage-include=\"tgcloud/**/*.js\" --test --test-reporter=spec tests/*.test.js"
+    "coverage": "node --import ./tests/offline.js --experimental-test-coverage --test-coverage-include=\"tgcloud/**/*.js\" --test --test-reporter=spec tests/*.test.js",
+    "test:vps": "node --import ./tests/offline.js --test --test-reporter=spec server/*.test.mjs",
+    "test:vps:history": "node server/replay.mjs"
   },
   "devDependencies": {
     "@tgcloud/cli": "0.3.0",

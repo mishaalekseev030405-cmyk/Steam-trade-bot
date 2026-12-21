@@ -11,8 +11,10 @@ import {
   economics,
   exitPrice,
   totals,
-  reason
+  reason,
+  rate
 } from './strategy.mjs'
+import { classify } from '../tgcloud/lib/rules.js'
 import { validTime } from '../tgcloud/lib/market.js'
 
 const alpha = (p) => p.lot.source === 'ALFASKIN'
@@ -85,7 +87,7 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
   }
   const allowed = (l, search) => {
     need(
-      search?.on && !search.job && !(search.wait > now()),
+      search?.on && !search.job && !search.last?.incomplete && !search.failed && !(search.wait > now()),
       'Дождитесь включённого поиска и окончания цикла.'
     )
     need(
@@ -93,6 +95,8 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
         !l.conflict &&
         !l.ambiguous &&
         l.source &&
+        /^[1-9]\d{0,23}$/.test(l.offerAsset) &&
+        (search.type === 'all' || classify(l.name) === search.type) &&
         l.currency === 'RUB' &&
         l.price >= search.f.min &&
         l.price <= search.f.max &&
@@ -111,16 +115,23 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
       c.account === steam && !own.some((x) => String(x.item_id) === candidate.id),
       'Нельзя покупать свой лот.'
     )
+    if (candidate.source === 'ALFASKIN')
+      need(
+        !inventory.some((x) => String(x.assetid) === candidate.offerAsset),
+        'Предмет уже в вашем инвентаре.'
+      )
     const prior = inventory.filter((x) => same(x, candidate)).map((x) => inventoryAsset(x, candidate))
     need(!prior.length, 'В инвентаре уже есть такая разновидность. Защита от путаницы.')
     const history = await api.history(candidate)
     const t = now()
     const b = await api.book(candidate)
+    need(positive(b.competitor), 'Нет актуального конкурента той же разновидности и способа передачи.')
     const lot = { ...candidate, price: b.price }
     delete lot.series
     delete lot.rival
     const quote = plan(lot, history, b.competitor, c, now(), s.f.sales)
     need(quote.pass, 'После перепроверки сделка ниже порогов.')
+    await account(c)
     const { cash } = await api.balance()
     const intent = { lot, c, quote, cash, prior, custom: randomUUID() }
     let p
@@ -154,23 +165,27 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
     )
     return j.update(p, { state: 'receiving', pending: null, unknown: false }, 'ack.buy')
   }
-  async function assetProof(p, own, info, op) {
-    const row = one(own.filter((x) => String(x.item_id) === p.lot.id))
+  async function assetProof(p, info, op) {
     let asset = p.proof
-    // Только связь с купленным лотом. Никогда не берём первый предмет по имени/цене.
-    if (
-      row &&
-      same(row, p.lot) &&
-      row.source === p.lot.source &&
-      row.currency === 'RUB' &&
-      Number(row.settlement) > 0 &&
-      row.assetid &&
-      ![1, 2, 3, 4].includes(Number(row.status))
-    )
-      asset = id(row.assetid)
-    if (info.assetid && op.assetid && id(info.assetid) === id(op.assetid)) asset = id(info.assetid)
+    const bind = (candidate) => {
+      const verified = id(candidate)
+      need(!asset || asset === verified, 'Источники указывают разные asset ID. Продажа заблокирована.')
+      asset = verified
+    }
+    // В items отображается в том числе asset посредника. Он не подтверждает право продажи.
     let inventoryId
+    if (!alpha(p)) {
+      if (!delivered(info, now()) || !delivered(op, now()) || now() < p.created + 7 * DAY) return p
+      const proof = await api.steamProof(p)
+      if (!proof) return p
+      bind(proof.asset)
+      if (p.steamTrade) need(p.steamTrade === proof.trade)
+      else p = j.update(p, { steamTrade: proof.trade, proof: asset }, 'steam.receipt')
+    }
     if (alpha(p)) {
+      if (info.assetid && op.assetid && id(info.assetid) === id(op.assetid)) bind(info.assetid)
+      // Для цифрового предмета требуем неизменный asset из исходной выгрузки
+      // или явное соответствие после переноса, указанное площадкой.
       const records = await api.alpha('WITHDRAW')
       const proof = one(
         records
@@ -185,17 +200,13 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
           )
       )
       if (proof) {
-        asset = id(proof.assetid)
+        bind(proof.assetid)
         inventoryId = String(proof.id.new)
-      }
+      } else if (!asset && p.lot.offerAsset) bind(p.lot.offerAsset)
     }
-    if (asset && asset !== p.proof)
+    if (asset && (asset !== p.proof || (inventoryId && inventoryId !== p.alphaId)))
       p = j.update(p, { proof: asset, alphaId: inventoryId ?? null }, 'proof')
-    if (
-      !asset ||
-      (!alpha(p) && (!delivered(info, now()) || !delivered(op, now()) || now() < p.created + 7 * DAY))
-    )
-      return p
+    if (!asset) return p
     const items = await api.inventory(p.lot.source)
     const item = one(items.filter((x) => same(x, p.lot) && inventoryAsset(x, p.lot) === asset))
     if (!item || !available(item)) return p
@@ -216,9 +227,13 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
       'received'
     )
   }
-  async function reconcileBuy(p, ops, own) {
+  async function reconcileBuy(p, ops) {
     const op = one(ops.filter((x) => x.event === 'buy' && x.custom_id === p.custom))
-    if (!op) return p
+    if (!op) {
+      // Маркет мог принять запрос до разрыва. Отсутствие строки не означает отказ.
+      if (p.pending === 'buy') await api.info(p.custom)
+      return p
+    }
     receipt(op, p)
     const h = await api.info(p.custom)
     need(
@@ -281,7 +296,7 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
         { state: 'receiving', paid, reserve: 0, stage, until, pending: null, unknown: false },
         'debit'
       )
-    if (stage === 2 && !p.asset) return assetProof(p, own, h, op)
+    if (stage === 2 && !p.asset) return assetProof(p, h, op)
     return p
   }
   function review(p, message) {
@@ -290,11 +305,11 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
   }
   async function sync(p, ops, own) {
     const purchase = one(ops.filter((x) => x.event === 'buy' && x.custom_id === p.custom))
-    if (!p.asset || Number(purchase?.stage) === 5) return reconcileBuy(p, ops, own)
-    if (!purchase) return review(p, 'В журнале площадки нет подтверждения покупки.')
+    if (!p.asset || Number(purchase?.stage) === 5) return reconcileBuy(p, ops)
+    need(purchase, 'Нет подтверждения покупки в истории. Ожидаю следующей сверки.')
     receipt(purchase, p)
     need(Number(purchase.stage) === 2 && scale(purchase.paid, p.paid))
-    if (p.state === 'review') return p
+    if (p.state === 'review' && !p.listing) return p
     if (p.listing) {
       const sale = one(ops.filter((x) => x.event === 'sell' && String(x.item_id) === p.listing))
       if (sale) {
@@ -307,6 +322,9 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
         if (
           Number(sale.stage) === 2 &&
           delivered(sale, now()) &&
+          (alpha(p) ||
+            Number(sale.settlement) > 0 ||
+            (positive(Number(sale.time)) && seconds(sale.time) + 7 * DAY <= now())) &&
           !own.some((x) => String(x.item_id) === p.listing)
         ) {
           const amounts = [...new Set([p.ask, p.proposed].filter(positive))]
@@ -318,6 +336,11 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
             positive(received) && received <= sold && sale.refund == null,
             'Зачисление не подтверждено.'
           )
+          const funds = await api.balance()
+          if (funds.hold >= received) {
+            if (p.state === 'settling') return p
+            return j.update(p, { state: 'settling' }, 'credit.wait')
+          }
           const result = received - p.paid - p.entry - (p.exitCost ?? 0)
           return j.update(
             p,
@@ -325,6 +348,7 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
               received,
               result,
               actualFee: sold - received,
+              changedFee: Math.abs(rate(sold, p.fee) - received) > 1,
               sold,
               state: 'closed',
               pending: null,
@@ -342,6 +366,7 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
         return p
       }
     }
+    if (p.state === 'review') return p
     if (p.state === 'held' && !p.pending) return p
     const listed = one(
       own.filter((x) => identity(x, p) && (!p.listing || String(x.item_id) === p.listing))
@@ -358,6 +383,7 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
     }
     if (Number(listed.status) !== 1) return p
     const ask = rub(listed.price)
+    if (p.pending === 'price' && ask === p.ask && now() - p.requested < 120000) return p
     if ((p.pending && ask !== p.proposed) || (!p.pending && ask !== p.ask))
       return review(p, 'Цена на площадке отличается. Автоматические изменения заблокированы.')
     if (p.state !== 'listed' || p.pending || p.unknown)
@@ -435,24 +461,46 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
       'ack.' + kind
     )
   }
-  async function manage(p) {
+  const marked = new Map()
+  async function manage(p, snapshot = null) {
     const c = j.config()
-    await account(c)
-    const ops = await api.operations(p.created, now())
-    const own = await api.own()
+    if (!snapshot) await account(c)
+    const ops = snapshot?.ops ?? (await api.operations(p.created, now()))
+    const own = snapshot?.own ?? (await api.own())
     p = await sync(p, ops, own)
-    return sell(p, c)
+    if (!open(p)) {
+      marked.delete(p.custom)
+      return p
+    }
+    if (snapshot && p.state === 'listed') {
+      const prev = marked.get(p.custom)
+      if (prev?.rev === c.revision && now() - prev.time < 300000) return p
+    }
+    const saved = await sell(p, c)
+    if (saved.state === 'listed') marked.set(p.custom, { time: now(), rev: c.revision })
+    return saved
   }
   async function cycle(candidates = []) {
     if (busy || !api.ready) return
     busy = true
     try {
       const live = j.all().filter(open)
-      let failed = false
+      let failed = false,
+        snapshot
+      if (live.length) {
+        try {
+          await account(j.config())
+          const ops = await api.operations(Math.min(...live.map((p) => p.created)), now())
+          snapshot = { ops, own: await api.own() }
+        } catch (e) {
+          note = reason(e)
+          return
+        }
+      }
       for (const p of live) {
         if (!canRun()) return
         try {
-          await manage(p)
+          await manage(p, snapshot)
         } catch (e) {
           failed = true
           note = reason(e)
@@ -484,7 +532,7 @@ export function trader({ j, api, now = Date.now, state, canRun = () => true }) {
                 break
               } catch (e) {
                 note = reason(e)
-                if (j.all().some((p) => p.pending || p.unknown)) break
+                if (j.all().some((p) => p.pending || p.unknown) || j.config().mode !== 'run') break
               }
             }
           }

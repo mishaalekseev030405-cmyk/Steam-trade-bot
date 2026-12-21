@@ -6,11 +6,11 @@ import { parseAmount, classify, wearMatches } from '../tgcloud/lib/rules.js'
 import { summarizeHistory } from '../tgcloud/lib/estimate.js'
 import { Blocked, need, positive } from './strategy.mjs'
 
-export function credentials() {
+export function credentials(name = 'market') {
   const dir = process.env.CREDENTIALS_DIRECTORY
   if (!dir) return ''
   try {
-    const key = readFileSync(join(dir, 'market'), 'utf8').trim()
+    const key = readFileSync(join(dir, name), 'utf8').trim()
     return /^[\w.-]{16,160}$/.test(key) ? key : ''
   } catch {
     return ''
@@ -132,7 +132,63 @@ function transport({ method, params, key, body, publicPath }) {
     req.end(json || undefined)
   })
 }
-export function market({ key, pace = pacer(), send = transport, now = Date.now }) {
+// Отдельный транспорт только для чтения квитанций личного Steam.
+// Адрес и метод неизменны. Ключи двух площадок никогда не пересекаются.
+async function steamTransport(key, input) {
+  const params = new URLSearchParams({ key, input_json: JSON.stringify(input) })
+  const r = await fetch('https://api.steampowered.com/IEconService/GetTradeHistory/v1/?' + params, {
+    redirect: 'error',
+    signal: AbortSignal.timeout(10000),
+    cache: 'no-store'
+  })
+  if (!r.ok || Number(r.headers.get('content-length')) > 8000000) {
+    await r.body?.cancel()
+    throw Error()
+  }
+  const chunks = []
+  let size = 0
+  for await (const x of r.body) {
+    size += x.length
+    if (size > 8000000) throw Error()
+    chunks.push(x)
+  }
+  return JSON.parse(Buffer.concat(chunks).toString())
+}
+export function market({
+  key,
+  steamKey = '',
+  readSteam = steamTransport,
+  pace = pacer(),
+  send = transport,
+  now = Date.now
+}) {
+  async function historyPage(cursor = {}) {
+    need(
+      /^[a-f0-9]{32}$/i.test(steamKey) && key !== steamKey,
+      'Для точной сверки нужен личный ключ Steam Web API на VPS. Введите его только в терминале командой steam-key.'
+    )
+    await pace()
+    try {
+      const { response: r } = await readSteam(steamKey, {
+        max_trades: 100,
+        start_after_time: 0,
+        start_after_tradeid: '0',
+        navigating_back: false,
+        get_descriptions: false,
+        language: 'english',
+        include_failed: false,
+        include_total: true,
+        ...cursor
+      })
+      if (!r || (!Array.isArray(r.trades) && r.total_trades !== 0) || (r.more && !r.trades?.length))
+        throw Error()
+      return { rows: r.trades || [], more: r.more === true }
+    } catch {
+      throw new Blocked(
+        'Steam не подтвердил доступ к истории обменов. Проверьте ключ и доступность API.'
+      )
+    }
+  }
   const call = async (method, params = {}, before, body, publicPath) => {
     need(key, 'Ключ Market.CSGO не подключён. Введите его только в терминале VPS.')
     need(
@@ -183,13 +239,48 @@ export function market({ key, pace = pacer(), send = transport, now = Date.now }
   }
   return {
     ready: !!key,
+    steamReady: /^[a-f0-9]{32}$/i.test(steamKey) && key !== steamKey,
+    async steamProof(p) {
+      const source = id(p.lot.offerAsset)
+      let cursor = {}
+      for (let page = 0; page < 10; page++) {
+        const { rows, more } = await historyPage(cursor)
+        const matches = []
+        for (const t of rows) {
+          const time = Number(t.time_init) * 1000
+          if (!Number.isSafeInteger(time) || time < p.created - 120000 || time > now() + 60000) continue
+          for (const a of t.assets_received || []) {
+            if (String(a.assetid) !== source || String(a.appid) !== '730' || String(a.contextid) !== '2')
+              continue
+            need(
+              Number(t.status) === 3 &&
+                !t.assets_given?.length &&
+                !a.rollback_new_assetid &&
+                String(a.new_contextid) === '2' &&
+                String(a.amount) === '1' &&
+                String(a.classid) + '_' + String(a.instanceid) === p.lot.key,
+              'Нет окончательной квитанции Steam с нужной разновидностью.'
+            )
+            const asset = id(a.new_assetid)
+            need(asset !== source, 'Steam не сообщил новый ID.')
+            matches.push({ asset, trade: id(t.tradeid) })
+          }
+        }
+        if (matches.length) return exact(matches)
+        const last = rows.at(-1)
+        if (!more || !last || Number(last.time_init) * 1000 < p.created - 120000) return null
+        need(positive(Number(last.time_init)) && cursor.start_after_tradeid !== String(last.tradeid))
+        cursor = { start_after_time: Number(last.time_init), start_after_tradeid: id(last.tradeid) }
+      }
+      throw new Blocked('История обменов Steam неполна. Продажа заблокирована.')
+    },
     async identity() {
       return id((await call('get-my-steam-id')).steamid64)
     },
     async balance() {
       const r = await call('get-money')
       need(r.currency === 'RUB', 'Для торговли нужен счёт в RUB.')
-      return { cash: rub(r.money), hold: rub(r.money_settlement ?? 0) }
+      return { cash: rub(r.money), hold: rub(r.money_settlement) }
     },
     async own() {
       return list((await call('items')).items)
@@ -225,6 +316,7 @@ export function market({ key, pace = pacer(), send = transport, now = Date.now }
           ),
           'Нужны трейд-ссылка, разрешённые обмены, Steam API для P2P и работающий MarketApp с продажами онлайн.'
         )
+        await historyPage()
         const s = await call('inventory-status')
         const age = now() - Number(s.last_time_success_update) * 1000
         need(
@@ -263,6 +355,10 @@ export function market({ key, pace = pacer(), send = transport, now = Date.now }
       const rivals = rows.filter(
         (x) =>
           String(x.id) !== String(exit ? listing : l.id) &&
+          x.source === l.source &&
+          (!x.currency || x.currency === 'RUB') &&
+          (!x.tradable_after || Number(x.tradable_after) * 1000 <= now()) &&
+          (x.tradable == null || [true, '1', 1].includes(x.tradable)) &&
           !x.extra?.phase &&
           wearMatches({ name: l.name, float: x.extra?.float })
       )
@@ -276,8 +372,8 @@ export function market({ key, pace = pacer(), send = transport, now = Date.now }
         same(x, l) &&
           x.source === l.source &&
           !x.extra?.phase &&
-          x.tradable !== false &&
-          x.tradable !== 0 &&
+          (x.tradable == null || [true, '1', 1].includes(x.tradable)) &&
+          (x.asset == null || l.offerAsset == null || String(x.asset) === l.offerAsset) &&
           (!x.tradable_after || Number(x.tradable_after) * 1000 <= now()) &&
           (classify(l.name) === 'case' ||
             (f != null &&

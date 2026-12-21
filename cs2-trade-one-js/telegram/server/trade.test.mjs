@@ -274,3 +274,180 @@ test('Недоступность ключа и сбой транспорта н�
   })
   await assert.rejects(other.balance(), (e) => !e.message.includes('private-test-value'))
 })
+test('Изменение комиссии и зачисление после задержки. До точного расчёта доход нулевой', async (t) => {
+  const l = laboratory(t)
+  l.activate()
+  await l.buy()
+  l.receive()
+  await l.sync()
+  await l.sync()
+  l.final(42750, 37500, false)
+  l.hold = 375
+  await l.sync()
+  assert.equal(l.position().state, 'settling')
+  assert.equal(l.position().result, undefined)
+  l.hold = 0
+  l.cash = 1075
+  await l.sync()
+  assert.equal(l.position().result, 7500)
+  assert.equal(l.j.config().mode, 'stop')
+  assert.equal(l.j.config().fee, null)
+  assert.throws(() => l.j.activate(l.steam, l.j.config().revision), /Комиссия/)
+})
+test('Помеха связке asset ID не приводит к продаже существующего предмета', async (t) => {
+  const l = laboratory(t)
+  l.activate()
+  await l.buy()
+  l.receive()
+  l.offers[0].items[0].assetid = 333
+  await l.sync()
+  assert.equal(l.posted.length, 1)
+  l.offers[0].items[0].assetid = 888
+  await assert.rejects(l.sync(), /разные asset/)
+  assert.equal(l.posted.length, 1)
+})
+test('Снижение цены после получения, явный предел убытка и занятый дневной риск', async (t) => {
+  const l = laboratory(t)
+  l.activate()
+  await l.buy()
+  l.receive()
+  l.competitor = 29000
+  await l.sync()
+  assert.equal(l.posted[1].body.items[0].price, 33334)
+  await l.sync()
+  l.activate({ loss: 900, allowLoss: true })
+  await l.sync()
+  assert.equal(l.posted[2].a.price, 32334)
+  assert.equal(l.position().lossRisk, 900)
+})
+test('Ограничение 429 сохраняет резерв до появления сведений о покупке', async (t) => {
+  const l = laboratory(t)
+  l.activate()
+  l.errors.buy = { status: 429, retry: '90' }
+  await assert.rejects(l.buy(), /частот/)
+  assert.equal(l.position().reserve, 30000)
+  l.restart()
+  await l.worker.cycle([l.lot])
+  assert.equal(l.calls.filter((x) => x === 'buy').length, 1)
+})
+test('Несовпадение владельца сделки, валюты, игры и ID в истории запрещает выставление', async (t) => {
+  for (const patch of [{ for: '9' }, { app: 570 }, { currency: 'USD' }, { item_id: '600' }]) {
+    const l = laboratory(t)
+    l.activate()
+    await l.buy()
+    l.receive()
+    Object.assign(l.ops[0], patch)
+    await assert.rejects(l.sync())
+    assert.equal(l.posted.length, 1)
+  }
+})
+test('Без доступа к личной истории Steam, asset продавца или актуального конкурента нет покупки', async (t) => {
+  for (const condition of ['offline', 'zero', 'rival', 'tradeLock']) {
+    const l = laboratory(t, 'STEAM')
+    l.activate()
+    if (condition === 'offline') l.steamOffline = true
+    if (condition === 'zero') l.lot.offerAsset = '0'
+    if (condition === 'rival') l.competitor = null
+    if (condition === 'tradeLock') l.change = { tradable: 0 }
+    await assert.rejects(l.buy())
+    assert.equal(l.posted.length, 0)
+    assert.equal(l.position(), undefined)
+  }
+})
+test('Steam. Чужой обмен, отмена, неверный старый или новый ID не доказывают получение', async (t) => {
+  const l = laboratory(t, 'STEAM')
+  l.activate()
+  await l.buy()
+  l.receive()
+  l.t.value += 8 * DAY
+  l.own[0].status = 5
+  l.own[0].assetid = '888'
+  l.own[0].botid = '0'
+  const receipt = l.steamHistory[0]
+  l.steamHistory = []
+  await l.sync()
+  assert.equal(l.position().proof, undefined)
+  const item = receipt.assets_received[0]
+  for (const a of [
+    { assetid: '888' },
+    { classid: '99' },
+    { new_contextid: '1' },
+    { new_assetid: '777' },
+    { rollback_new_assetid: '88' },
+    { amount: '2' }
+  ]) {
+    l.steamHistory = [{ ...receipt, assets_received: [{ ...item, ...a }] }]
+    try {
+      await l.sync()
+    } catch (e) {
+      assert.ok(e.message)
+    }
+    assert.equal(l.position().proof, undefined)
+  }
+  for (const data of [{ time_init: 1 }, { status: 6 }, { assets_given: [item] }]) {
+    l.steamHistory = [{ ...receipt, ...data }]
+    try {
+      await l.sync()
+    } catch (e) {
+      assert.ok(e.message)
+    }
+    assert.equal(l.position().asset, undefined)
+  }
+  assert.equal(l.posted.length, 1)
+})
+test('Steam. Квитанция со второй страницы доступна после перезапуска, ключи разделены', async (t) => {
+  const l = laboratory(t, 'STEAM')
+  l.activate()
+  l.before = async (_, args) => assert.ok(!JSON.stringify(args).includes('A'.repeat(32)))
+  await l.buy()
+  l.receive()
+  l.t.value += 8 * DAY
+  l.restart()
+  l.pages = (q) => ({
+    response:
+      q.start_after_tradeid === '12345'
+        ? { trades: l.steamHistory }
+        : {
+            more: true,
+            trades: [{ time_init: Math.floor(l.now() / 1000), tradeid: '12345', status: 3 }]
+          }
+  })
+  await l.sync()
+  assert.equal(l.position().steamTrade, '98765')
+  assert.equal(l.posted[1].a.id, '888')
+  assert.equal(l.posted[1].intent.asset, '888')
+  assert.ok(!JSON.stringify(l.position()).includes('A'.repeat(32)))
+})
+test('Steam. Нет переноса ключа Market в Steam и текста ошибок из сети в чат', async () => {
+  for (const steamKey of ['', 'A'.repeat(32), 'B'.repeat(32)]) {
+    let n = 0
+    const api = market({
+      key: 'A'.repeat(32),
+      steamKey,
+      pace: async () => {},
+      readSteam: async (k) => {
+        n++
+        assert.equal(k, 'B'.repeat(32))
+        throw Error(k)
+      },
+      send: async () => ({
+        status: 200,
+        data: {
+          success: true,
+          status: {
+            site_notmpban: true,
+            user_token: true,
+            trade_check: true,
+            site_online: true,
+            steam_web_api_key: true
+          }
+        }
+      })
+    })
+    await assert.rejects(
+      api.route('STEAM'),
+      (e) => !/[AB]{32}/.test(e.message) && /Steam/.test(e.message)
+    )
+    assert.equal(n, steamKey.startsWith('B') ? 1 : 0)
+  }
+})

@@ -109,6 +109,8 @@ export function journal(db, owner, now = Date.now) {
             const f = Object.hasOwn(fields, k) && fields[k]
             need(f && Number.isSafeInteger(v) && v >= f[2] && v <= f[3], 'Проверьте диапазон значения.')
           }
+          if (k === 'fee') c.changedFee = false
+          if (k === 'route' && c.route && c.route !== v) c.fee = null
           c[k] = v
           if (['loss', 'daily'].includes(k)) c.allowLoss = false
         }
@@ -143,6 +145,10 @@ export function journal(db, owner, now = Date.now) {
         need(
           live.revision === c.revision && live.account === c.account && !!live.account && quote.pass,
           'Условия изменились.'
+        )
+        need(
+          positive(lot.price) && lot.price + live.buyCost === quote.cost,
+          'Сумма резерва не соответствует покупке.'
         )
         permit(live, all(), lot, quote.cost, cash, now())
         const p = {
@@ -214,6 +220,15 @@ export function journal(db, owner, now = Date.now) {
     update(p, delta, kind = 'sync') {
       return atomic(() => {
         need(open(p) && config().account === p.account)
+        if (kind === 'credit' && delta.changedFee) {
+          const c = config()
+          c.mode = 'stop'
+          c.changedFee = true
+          c.fee = null
+          c.revision++
+          db.prepare('UPDATE trade_control SET body=? WHERE singleton=1').run(encode(c))
+          event(p, 'fee.changed', { revision: c.revision })
+        }
         return write(p, delta, kind)
       })
     }

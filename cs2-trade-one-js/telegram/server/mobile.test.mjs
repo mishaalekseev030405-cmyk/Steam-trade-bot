@@ -148,3 +148,37 @@ test('Стоп в момент сверки исключает выставле�
   await assert.rejects(l.sync(), /режим изменён/)
   assert.equal(l.posted.length, 1)
 })
+test('Целая цепочка от нового снимка поиска до запроса по ID и подтверждения владения', async (t) => {
+  const { fixture } = await import('../scripts/benchmark.js')
+  const r = fixture(1)
+  const l = laboratory(t),
+    out = []
+  r.manifest.format.push('source', 'asset')
+  r.parts[0][0].push('ALFASKIN', 888)
+  const app = createApp({
+    kv: l.kv,
+    now: r.now,
+    exchange: l.api,
+    api: async (m, b) => out.push([m, b]),
+    fetcher: r.env.fetcher
+  })
+  l.activate()
+  await app.handle({
+    update_id: 111,
+    message: { from: { id: 7 }, chat: { id: 7, type: 'private' }, text: '/start' }
+  })
+  for (let n = 0; (await app.state()).job; n++) {
+    assert.ok(n < 40)
+    r.add(2100)
+    l.t.value = r.now()
+    await app.step()
+  }
+  assert.equal((await app.state()).lots[0].offerAsset, '888')
+  await app.tradeTick()
+  assert.equal(l.posted[0].a.id, '1000')
+  l.receive()
+  l.offers = []
+  await app.tradeTick()
+  assert.equal(l.position().asset, '888')
+  assert.equal(out.length, 1)
+})

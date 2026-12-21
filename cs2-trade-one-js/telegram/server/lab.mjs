@@ -17,6 +17,7 @@ export function laboratory(t, source = 'ALFASKIN') {
   const name = 'Series 0 Case'
   const lot = {
     id: '1000',
+    offerAsset: source === 'STEAM' ? '777' : '888',
     name,
     key: '10_0',
     price: 30000,
@@ -35,6 +36,8 @@ export function laboratory(t, source = 'ALFASKIN') {
     steam,
     source,
     book: 30000,
+    competitor: 46000,
+    steamHistory: [],
     median: 450,
     cash: 1000,
     hold: 0,
@@ -73,12 +76,18 @@ export function laboratory(t, source = 'ALFASKIN') {
     for: null
   }
   const history = () => ({
-    time: now() / 1000 - 60,
+    time: Math.floor(now() / 1000) - 60,
     data: {
       id: 1234,
       format: ['timestamp', 'price_rub', 'price_usd', 'price_eur', 'phase'],
       sales7d: { RUB: 38 },
-      history: Array.from({ length: 38 }, (_, k) => [now() / 1000 - 60 - k * 15000, l.median, 1, 1, ''])
+      history: Array.from({ length: 38 }, (_, k) => [
+        Math.floor(now() / 1000) - 60 - k * 15000,
+        l.median,
+        1,
+        1,
+        ''
+      ])
     }
   })
   lot.series = summarizeHistory(history(), '1234', name, now())
@@ -93,7 +102,7 @@ export function laboratory(t, source = 'ALFASKIN') {
     if (m === 'items') return { items: l.own }
     if (m === 'my-inventory' || m === 'alfaskin-inventory') return { items: l.inventory, ...pages }
     if (m === 'inventory-status')
-      return { is_updating: false, last_time_success_update: now() / 1000 - 20 }
+      return { is_updating: false, last_time_success_update: Math.floor(now() / 1000) - 20 }
     if (m === 'alfaskin-trades') return { offers: l.offers.filter((x) => x.type === a.type), ...pages }
     if (m === 'operation-history') return { data: l.ops }
     if (m === 'get-buy-info-by-custom-id') return { data: l.info }
@@ -166,7 +175,18 @@ export function laboratory(t, source = 'ALFASKIN') {
     if (l.break === m) throw Error('Network failed')
     return { status: 200, data: { success: true, ...structuredClone(data) } }
   }
-  l.api = market({ key: 'fixture', pace: async () => {}, now, send })
+  l.api = market({
+    key: 'fixture',
+    steamKey: 'A'.repeat(32),
+    readSteam: async (_, input) => {
+      if (l.steamOffline) throw Error('unavailable')
+      if (l.pages) return l.pages(input)
+      return { response: { trades: structuredClone(l.steamHistory) } }
+    },
+    pace: async () => {},
+    now,
+    send
+  })
   l.restart = () => {
     l.kv?.close()
     l.kv = openKV(file, now)
@@ -183,7 +203,7 @@ export function laboratory(t, source = 'ALFASKIN') {
   l.position = () => l.j.all()[0]
   l.sync = () => l.worker.manage(l.position())
   l.receive = () => {
-    const until = source === 'STEAM' ? now() / 1000 + 7 * 86400 : 0
+    const until = source === 'STEAM' ? Math.floor(now() / 1000) + 7 * 86400 : 0
     for (const x of [l.info, l.ops[0]]) {
       x.stage = '2'
       x.settlement = until
@@ -198,7 +218,28 @@ export function laboratory(t, source = 'ALFASKIN') {
           ]
         }
       ]
-    else l.own = [{ ...tag, item_id: '1000', assetid: '888', status: '5', settlement: until }]
+    else {
+      l.own = [{ ...tag, item_id: '1000', assetid: '777', status: '4', botid: '123', settlement: until }]
+      l.steamHistory = [
+        {
+          status: 3,
+          tradeid: '98765',
+          time_init: Math.floor(now() / 1000),
+          assets_received: [
+            {
+              appid: 730,
+              contextid: '2',
+              assetid: '777',
+              new_assetid: '888',
+              new_contextid: '2',
+              amount: '1',
+              classid: '10',
+              instanceid: '0'
+            }
+          ]
+        }
+      ]
+    }
     l.inventory = [{ ...tag, assetid: 888, id: source === 'STEAM' ? '888' : 'YWJj', tradable: true }]
   }
   l.final = (gross = 40500, received = 36450, wait = true) => {
