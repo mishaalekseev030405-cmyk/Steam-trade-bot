@@ -17,6 +17,7 @@ import {
   orders,
   catalog,
   inspectIndex,
+  snapshotKey,
   select,
   detail,
   match,
@@ -204,7 +205,7 @@ function newJob(s, t, mode, target) {
 function choose(s, j, m, at, now) {
   const files = m.items.map((x) => x.slice(0, -5))
   const total = files.length,
-    signature = [...files].sort().join(',')
+    signature = snapshotKey(m)
   let c = s.coverage
   if (j.target) {
     const same = files.indexOf(j.target.file)
@@ -632,6 +633,8 @@ export function engine({ db, enqueue, fetcher, now, onAssess, partsPerRun = PART
             await dataStore.page(key, {
               time: m.time,
               items: m.items,
+              version: m.version ?? null,
+              revision: m.revision ?? null,
               format: m.format,
               success: true,
               currency: 'RUB'
@@ -668,7 +671,7 @@ export function engine({ db, enqueue, fetcher, now, onAssess, partsPerRun = PART
           return commit()
         }
         observed = [...lots, ...below]
-        const isCurrent = b.coverage?.at === at && b.coverage.signature === [...files].sort().join(',')
+        const isCurrent = b.coverage?.at === at && b.coverage.signature === snapshotKey(m)
         const snapshot = isCurrent ? b.coverage.stamp || String(at) : j.id + '-' + j.step
         for (const l of observed) {
           l.file = file

@@ -88,6 +88,18 @@ export async function benchmark(root) {
     assert.equal(metrics.checked, new Set(ids).size + metrics.fromCache)
     report[warm ? 'warm' : 'cold'] = metrics
   }
+  // Контроль при одинаковом фактическом числе GET. Сводки у последних
+  // 60 имён в лексикографическом порядке доступны обеим версиям.
+  {
+    const r = fixture(120, 3, driver)
+    const sorted = Array.from({ length: 120 }, (_, i) => i).sort((a, b) =>
+      name(a) < name(b) ? -1 : name(a) > name(b) ? 1 : 0
+    )
+    for (const i of sorted.slice(60)) await r.db.history(String(1000 + i), cached(r, i, summarize))
+    const { ids, ...metrics } = await cycle(r, 0)
+    assert.equal(metrics.checked, new Set(ids).size + metrics.fromCache)
+    report.warmSuffix = metrics
+  }
   const r = fixture(600, 3, driver),
     seen = new Set()
   report.rotation = []

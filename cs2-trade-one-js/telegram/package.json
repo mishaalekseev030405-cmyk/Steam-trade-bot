@@ -1,7 +1,7 @@
 {
   "name": "cs2-personal-telegram",
   "description": "CS2 Trade One. Личный поиск для Telegram Serverless",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -10,6 +10,7 @@
   "scripts": {
     "test": "node --import ./tests/offline.js --test --test-reporter=spec tests/*.test.js",
     "test:market": "node scripts/public.js",
+    "test:benchmark": "node --import ./tests/offline.js scripts/benchmark.js",
     "check": "node --experimental-vm-modules --disable-warning=ExperimentalWarning scripts/check.js",
     "owner": "node owner.js",
     "connect": "node scripts/connect.js",

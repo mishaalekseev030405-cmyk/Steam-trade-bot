@@ -2,9 +2,12 @@
 // агрегаты и публичные поля контрольных лотов, без cookie и идентификаторов продавцов.
 import { setTimeout as wait } from 'node:timers/promises'
 import assert from 'node:assert/strict'
+import { Audit } from './audit.js'
+import { snapshotKey } from '../tgcloud/lib/market.js'
 import { memory } from '../tests/lab.js'
 import { engine, storage, PARTS } from '../tgcloud/lib/run.js'
 import { detail, views, manifest, orders, catalog, validTime, MAX_BYTES } from '../tgcloud/lib/market.js'
+const audit = new Audit()
 const cycle = process.argv.includes('--cycle')
 const started = Date.now(),
   queue = [],
@@ -37,7 +40,16 @@ const net = async (url, opt) => {
   if (blockedUntil > Date.now()) throw Error('Источник попросил подождать')
   await wait(Math.max(0, previous + 350 - Date.now()))
   previous = Date.now()
-  const res = await fetch(url, { ...opt, signal: AbortSignal.timeout(20000) })
+  let res
+  try {
+    res = await fetch(url, { ...opt, signal: AbortSignal.timeout(20000) })
+  } catch (e) {
+    log.push({
+      path: url.split('/api/')[1].slice(0, -5),
+      status: e.name === 'TimeoutError' ? 'timeout' : 'offline'
+    })
+    throw e
+  }
   const key = url.split('/api/')[1].slice(0, -5),
     record = { path: key, status: res.status }
   log.push(record)
@@ -59,7 +71,7 @@ const net = async (url, opt) => {
   record.sourceUTC = iso(data.time * 1000)
   if (key === manifest) {
     index = data
-    const signature = data.items.slice().sort().join(',') + data.time
+    const signature = snapshotKey(data)
     if (!indexes.has(signature))
       indexes.set(signature, { time: record.sourceUTC, files: data.items.length, read: [] })
   } else if (key === orders) orderData = data
@@ -68,7 +80,8 @@ const net = async (url, opt) => {
     assert.ok(Array.isArray(data))
     const pos = index.items.indexOf(key.split('/')[1] + '.json')
     assert.ok(pos >= 0)
-    indexes.get(index.items.slice().sort().join(',') + index.time).read.push(pos + 1)
+    indexes.get(snapshotKey(index)).read.push(pos + 1)
+    audit.read(index, key.split('/')[1] + '.json')
     record.rows = data.length
     assert.deepEqual(index.format.slice(0, 6), [
       'price',
@@ -129,6 +142,7 @@ const env = {
   db,
   now: Date.now,
   fetcher: net,
+  onAssess: (e) => audit.assess(e),
   partsPerRun: cycle ? PARTS : 1,
   enqueue: async (_, input, options) => queue.push({ input, delay: options.delay })
 }
@@ -151,6 +165,11 @@ if (
   problems.push('Нет ожидаемого количества свежих частей')
 if (!orderData || !validTime(s.last?.quotes, finished)) problems.push('Заявки отсутствуют или устарели')
 if (!history || !info.size) problems.push('Нет обработанной истории')
+if (s.last?.incomplete) problems.push(s.last.incomplete)
+if (audit.checked.size !== (s.last?.stats || 0) || audit.priced.size !== (s.last?.assessed || 0))
+  problems.push('Расхождение независимых счётчиков')
+if (log.length > 96 || log.filter((e) => /^v2\/full-history\/\d+$/.test(e.path)).length > 60)
+  problems.push('Лимит запросов')
 const near = []
 for (const l of batches.values()) {
   const stats = info.get(l.name)
@@ -201,11 +220,20 @@ const sizes = log.filter((x) => x.rows).map((x) => x.bytes)
 console.log(
   JSON.stringify(
     {
+      version: '2.2.0',
+      realMarket: true,
+      execution: 'local-node-queue',
+      ...audit.report(),
       started: iso(started),
       finished: iso(finished),
       elapsedMs: finished - started,
       tasks,
       requests: log.length,
+      historyRequests: log.filter((e) => /^v2\/full-history\/\d+$/.test(e.path)).length,
+      responses: log.reduce((a, e) => {
+        a[e.status] = (a[e.status] || 0) + 1
+        return a
+      }, {}),
       bytes: log.reduce((n, r) => n + (r.bytes || 0), 0),
       peakKVBytes: peakBytes,
       files: [...indexes.values()],
@@ -226,7 +254,7 @@ console.log(
       unsorted,
       weeklyDiff,
       status: s.status,
-      errors: s.failed,
+      errors: [...new Set([s.failed, ...(s.last?.errors || [])].filter(Boolean))],
       counts: s.last,
       found: found.length,
       estimates: estimates.length,

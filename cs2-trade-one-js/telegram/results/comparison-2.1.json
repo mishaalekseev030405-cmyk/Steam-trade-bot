@@ -1,0 +1,137 @@
+{
+  "version": "2.1.0",
+  "synthetic": true,
+  "epochMs": 1800000000000,
+  "intervalMs": 300000,
+  "historyBudget": 60,
+  "parts": 3,
+  "cold": {
+    "names": 120,
+    "checked": 60,
+    "variants": 60,
+    "assessed": 60,
+    "fromCache": 0,
+    "historyGET": 60,
+    "allGET": 70
+  },
+  "warm": {
+    "names": 120,
+    "checked": 60,
+    "variants": 60,
+    "assessed": 60,
+    "fromCache": 40,
+    "historyGET": 20,
+    "allGET": 30
+  },
+  "warmSuffix": {
+    "names": 120,
+    "checked": 60,
+    "variants": 60,
+    "assessed": 60,
+    "fromCache": 0,
+    "historyGET": 60,
+    "allGET": 70
+  },
+  "rotation": [
+    {
+      "names": 600,
+      "checked": 60,
+      "variants": 60,
+      "assessed": 60,
+      "fromCache": 0,
+      "historyGET": 60,
+      "allGET": 70,
+      "uniqueToDate": 60
+    },
+    {
+      "names": 600,
+      "checked": 60,
+      "variants": 60,
+      "assessed": 60,
+      "fromCache": 40,
+      "historyGET": 20,
+      "allGET": 30,
+      "uniqueToDate": 80
+    },
+    {
+      "names": 600,
+      "checked": 60,
+      "variants": 60,
+      "assessed": 60,
+      "fromCache": 40,
+      "historyGET": 20,
+      "allGET": 30,
+      "uniqueToDate": 100
+    },
+    {
+      "names": 600,
+      "checked": 60,
+      "variants": 60,
+      "assessed": 60,
+      "fromCache": 40,
+      "historyGET": 20,
+      "allGET": 30,
+      "uniqueToDate": 120
+    },
+    {
+      "names": 600,
+      "checked": 60,
+      "variants": 60,
+      "assessed": 60,
+      "fromCache": 40,
+      "historyGET": 20,
+      "allGET": 30,
+      "uniqueToDate": 140
+    },
+    {
+      "names": 600,
+      "checked": 60,
+      "variants": 60,
+      "assessed": 60,
+      "fromCache": 40,
+      "historyGET": 20,
+      "allGET": 30,
+      "uniqueToDate": 160
+    },
+    {
+      "names": 600,
+      "checked": 60,
+      "variants": 60,
+      "assessed": 60,
+      "fromCache": 40,
+      "historyGET": 20,
+      "allGET": 30,
+      "uniqueToDate": 180
+    },
+    {
+      "names": 600,
+      "checked": 60,
+      "variants": 60,
+      "assessed": 60,
+      "fromCache": 40,
+      "historyGET": 20,
+      "allGET": 30,
+      "uniqueToDate": 200
+    },
+    {
+      "names": 600,
+      "checked": 60,
+      "variants": 60,
+      "assessed": 60,
+      "fromCache": 40,
+      "historyGET": 20,
+      "allGET": 30,
+      "uniqueToDate": 220
+    },
+    {
+      "names": 600,
+      "checked": 60,
+      "variants": 60,
+      "assessed": 60,
+      "fromCache": 40,
+      "historyGET": 20,
+      "allGET": 30,
+      "uniqueToDate": 240
+    }
+  ]
+}

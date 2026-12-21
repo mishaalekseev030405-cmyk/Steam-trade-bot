@@ -81,8 +81,20 @@ export function sales(data, id) {
   check(digits(data?.data?.id) === digits(id) && Number.isSafeInteger(count) && count >= 0)
   return { statsAt: timestamp(data.time), sales: count }
 }
+export function snapshotKey(m) {
+  return JSON.stringify([
+    m.time,
+    m.version ?? null,
+    m.revision ?? null,
+    m.format ?? null,
+    [...m.items].sort()
+  ])
+}
 export function inspectIndex(m) {
   rub(m)
+  for (const field of [m.version, m.revision])
+    if (field != null)
+      check(Number.isSafeInteger(field) || (typeof field === 'string' && field.length <= 100))
   check(
     Array.isArray(m.format) &&
       m.format.length <= 64 &&

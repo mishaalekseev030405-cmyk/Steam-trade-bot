@@ -27,3 +27,29 @@ test('Разрешён только проверенный состав ZIP. Н�
   assert.ok(files.includes('tgcloud.jsonc'))
   for (const name of cloudFiles) approve(name, readFileSync(name, 'utf8'))
 })
+test('В сборку входят все модули, тесты и обезличенные протоколы 2.2 без контрольной суммы внутри', async () => {
+  const { readdirSync } = await import('node:fs')
+  for (const dir of ['tgcloud', 'tests', 'scripts']) {
+    for (const name of readdirSync(dir, { recursive: true }).filter((x) => x.endsWith('.js')))
+      assert.ok(files.includes(dir + '/' + name.replaceAll('\\', '/')), name)
+  }
+  for (const name of [
+    'tests.txt',
+    'cli.txt',
+    'market.json',
+    'rotation.json',
+    'comparison-2.1.json',
+    'comparison-2.2.json'
+  ])
+    assert.ok(files.includes('results/' + name))
+  assert.equal(
+    files.some((f) => f.includes('SHA256') || f.endsWith('.zip')),
+    false
+  )
+  const pkg = JSON.parse(readFileSync('package.json')),
+    lock = JSON.parse(readFileSync('package-lock.json'))
+  assert.equal(pkg.version, '2.2.0')
+  assert.equal(pkg.version, lock.version)
+  assert.equal(pkg.version, lock.packages[''].version)
+  assert.deepEqual(pkg.devDependencies, lock.packages[''].devDependencies)
+})

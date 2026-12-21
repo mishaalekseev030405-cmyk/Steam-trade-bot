@@ -16,10 +16,14 @@ export const files = [
   'START_RU.txt',
   'PROGRESS_RU.md',
   'TEST_REPORT_RU.txt',
-  ...['check', 'connect', 'pack', 'public', 'rotation', 'benchmark'].map((n) => 'scripts/' + n + '.js'),
+  ...['check', 'connect', 'pack', 'public', 'rotation', 'benchmark', 'audit'].map(
+    (n) => 'scripts/' + n + '.js'
+  ),
   ...[
     'lab',
     'offline',
+    'cli-service',
+    'cli.test',
     'buttons.test',
     'handlers.test',
     'regression.test',
@@ -33,6 +37,9 @@ export const files = [
   ].map((n) => 'tests/' + n + '.js'),
   'results/tests.txt',
   'results/market.json',
+  'results/rotation.json',
+  'results/comparison-2.1.json',
+  'results/comparison-2.2.json',
   'results/cli.txt'
 ].sort()
 export function approve(name, source) {
@@ -56,6 +63,17 @@ export function archive() {
     approve(path, buf.toString())
     entries[path] = buf
   }
+  const json = (path) => JSON.parse(entries[path].toString())
+  const pkg = json('package.json'),
+    lock = json('package-lock.json')
+  assert.equal(pkg.version, '2.2.0')
+  assert.equal(pkg.version, lock.version)
+  assert.equal(pkg.version, lock.packages[''].version)
+  assert.deepEqual(pkg.devDependencies, lock.packages[''].devDependencies)
+  for (const name of ['market', 'rotation', 'comparison-2.2'])
+    assert.equal(json('results/' + name + '.json').version, pkg.version)
+  for (const name of ['START_RU.txt', 'TEST_REPORT_RU.txt'])
+    assert.match(entries[name].toString(), /CS2 Trade One 2\.2/)
   const zipped = zipSync(entries, { level: 9, mtime: new Date(2026, 0, 1, 0, 0, 0) })
   const contents = unzipSync(zipped)
   assert.deepEqual(Object.keys(contents).sort(), files)
@@ -65,11 +83,7 @@ export function archive() {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const bytes = archive()
   writeFileSync(join(root, 'CS2_Telegram_Search.zip'), bytes)
-  console.log(
-    files.length +
-      ' файлов, ' +
-      bytes.length +
-      ' байт. SHA-256 ' +
-      createHash('sha256').update(bytes).digest('hex')
-  )
+  const hash = createHash('sha256').update(bytes).digest('hex')
+  writeFileSync(join(root, 'SHA256SUMS.txt'), hash + '  CS2_Telegram_Search.zip\n')
+  console.log(files.length + ' файлов, ' + bytes.length + ' байт. SHA-256 ' + hash)
 }
