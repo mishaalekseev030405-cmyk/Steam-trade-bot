@@ -395,3 +395,90 @@ test('Разные ревизии при том же времени и тех ж
   assert.equal((await r.db.get()).rounds, 0)
   assert.equal((await r.db.get()).coverage.seen.length, 1)
 })
+test('Старое хранилище без getMany возвращает страницы и пропуски в исходном порядке', async () => {
+  const r = fixture(1)
+  delete r.kv.getMany
+  const db = storage(r.kv, '7')
+  await db.page('first', [1])
+  await db.page('second', [2])
+  assert.deepEqual(await db.readPages(['second', 'lost', 'first']), [[2], null, [1]])
+})
+test('Если нет ID истории, запросы тратятся только на подтверждённые имена', async () => {
+  const r = fixture(2)
+  delete r.fixtures['v2/full-history/all'].history[name(0)]
+  const { checked, assessed } = await cycle(r, 0)
+  assert.equal(checked, 1)
+  assert.equal(assessed, 1)
+  assert.deepEqual(requests(r), ['v2/full-history/1001'])
+  assert.equal((await r.db.get()).last.reasons['Нет ID истории'], 1)
+})
+test('Истечение цены до загрузки справочника или во время запроса истории исключает оценку', async () => {
+  for (const late of [false, true]) {
+    const r = fixture(1)
+    r.manifest.time = r.now() / 1000 - (late ? 296 : 298)
+    const source = r.env.fetcher
+    r.env.fetcher = async (url, opts) => {
+      const result = await source(url, opts)
+      if (url.endsWith('full-history/1000.json')) r.add(1500)
+      return result
+    }
+    await r.go('/start')
+    await r.flush()
+    const { last } = await r.db.get()
+    assert.equal(requests(r).length, Number(late))
+    assert.equal(last.reasons['Лот устарел в очереди'], 1)
+    assert.equal(last.assessed, 0)
+    assert.equal((await r.results()).history.length, 0)
+  }
+})
+test('У третьего предложения сохранился ID. Изменение его цены в новой части требует проверки', async () => {
+  const copy = (id, price) => [id, ...row(0, price).slice(1)]
+  const r = lab([[row(0), copy('8001', 39000), copy('8002', 40000)], [copy('8002', 10000)]])
+  r.orders.items = []
+  r.fixtures['v2/full-history/all'].history[name(0)] = 1000
+  r.fixtures['v2/full-history/1000'] = history(r, 1000)
+  await cycle(r, 0)
+  assert.equal((await r.db.get()).last.conflicts, 1)
+  assert.ok(!(await r.results()).history.some((q) => q.id === '8002'))
+})
+test('Совпадение только по точной заявке не дублируется среди оценок по истории', async () => {
+  const r = lab()
+  await cycle(r, 0)
+  assert.equal((await r.results()).found.length, 1)
+  assert.equal((await r.results()).history.length, 0)
+  assert.match((await r.go('history')).text, /Нет совпадений по заданным порогам/)
+})
+test('Очередь перепроверки снимает только выбранную оценку, если площадка ответила 429', async () => {
+  const r = fixture(2)
+  await cycle(r, 0)
+  await r.go('scan')
+  await r.go('again:1000:30000')
+  assert.equal((await r.db.get()).request.id, '1000')
+  r.fixtures['full-export/RUB'] = 429
+  await r.flush()
+  const s = await r.db.get()
+  assert.equal(s.request, null)
+  assert.ok(s.wait > r.now())
+  assert.deepEqual(
+    s.lots.map((x) => x.id),
+    ['1001']
+  )
+  assert.match((await r.go('status')).text, /ограничение источника/i)
+})
+test('Если страница перепроверки исчезла, прежняя цена снимается и владелец видит причину', async () => {
+  const r = fixture(2)
+  await cycle(r, 0)
+  await r.go('again:1000:30000')
+  await r.step()
+  const active = (await r.db.get()).job
+  assert.equal(active.target.id, '1000')
+  const ref = active.blocks[0].ref
+  assert.ok(r.kv.map.delete('cs2:v2:7/page/' + ref.key + '-0'))
+  await r.flush()
+  const s = await r.db.get()
+  assert.deepEqual(
+    s.lots.map((x) => x.id),
+    ['1001']
+  )
+  assert.match((await r.go('status')).text, /очередь статистики устарела/i)
+})

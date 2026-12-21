@@ -11,6 +11,7 @@ New (not yet deployed):
   tgcloud/lib/market.js
   tgcloud/lib/owner.js
   tgcloud/lib/platform.js
+  tgcloud/lib/quota.js
   tgcloud/lib/rules.js
   tgcloud/lib/run.js
   tgcloud/handlers/callback_query.js
@@ -21,7 +22,7 @@ Schedules (tgcloud.jsonc)
   + market-scan   */5 * * * *   scan
 tgcloud diff OK
 
-> cs2-personal-telegram@2.1.0 check
+> cs2-personal-telegram@2.2.0 check
 > node --experimental-vm-modules --disable-warning=ExperimentalWarning scripts/check.js
 
-Проверено 11 модулей V8. Импорт только sdk и локальных .js. Три запуска с имитатором SDK. Расписание */5, static отсутствует.
+Проверено 12 модулей V8. Импорт только sdk и локальных .js. Три запуска с имитатором SDK. Расписание */5, static отсутствует.
