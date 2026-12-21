@@ -5,3 +5,9 @@ node_modules/
 *.log
 *.zip
 coverage/
+
+*.sqlite*
+*.key
+*.env
+*.bak
+server/backups/

@@ -34,7 +34,7 @@ install -d -m 755 "$root/app/tgcloud" "$root/app/server"
 cp -r tgcloud/lib "$root/app/tgcloud/"
 chmod -R a+rX "$root/app/tgcloud"
 install -m 644 package.json "$root/app/package.json"
-install -m 644 server/run.mjs "$root/app/server/run.mjs"
+install -m 644 server/{run,journal,exchange,mobile,strategy,trade}.mjs "$root/app/server/"
 if [[ ! -f /etc/torgash/bot.env ]]; then
   echo "Открой @BotFather → Torgash → API Token. Вставь обычный токен бота."
   echo "В терминале токен не отображается. Не отправляй его в чат и не фотографируй."

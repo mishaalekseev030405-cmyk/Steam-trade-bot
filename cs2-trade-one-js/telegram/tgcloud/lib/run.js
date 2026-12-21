@@ -308,6 +308,8 @@ function assess(b, j, g, info, t, onAssess, batch) {
       r.evaluated++
     }
     onAssess?.({
+      lot: l,
+      batch: r.started,
       name: l.name,
       id: l.id,
       code: g.code,
