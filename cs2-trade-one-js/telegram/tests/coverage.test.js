@@ -172,3 +172,194 @@ test('Прерванное задание 2.2 после перезапуска 
   assert.equal((await r.db.get()).last.historyRequests, 60)
   assert.equal(new Set(requests(r)).size, 60)
 })
+const control = (body, re) => {
+  const b = body.reply_markup.inline_keyboard.flat().find((x) => re.test(x.text))
+  assert.ok(b?.callback_data, re + ' в ' + body.text)
+  assert.ok(Buffer.byteLength(b.callback_data) <= 64)
+  return b.callback_data
+}
+test('Пустая выдача показывает статус запроса, реальную причину и действие владельца', async () => {
+  const r = fixture(3)
+  r.orders.items = [{ price: 415, volume: 2, market_hash_name: name(0) }]
+  for (let i = 0; i < 3; i++) r.fixtures['v2/full-history/' + (1000 + i)] = history(r, 1000 + i, 405)
+  r.fixtures['v2/full-history/1002'] = history(r, 1002, 490, 8)
+  await cycle(r, 0)
+  const found = await r.go('found')
+  assert.match(found.text, /Площадка не подтверждает заявку на конкретный вариант/)
+  control(found, /Проверить сейчас/)
+  const page = await r.go('history')
+  control(page, /Проверить сейчас/)
+  assert.match(page.text, /порог/i)
+  const status = await r.go('status')
+  for (const re of [
+    /1\/1/,
+    /Разных имён · 3/,
+    /Оценено имён · 2/,
+    /Осталось проверить · 0/,
+    /Без расчёта · 1/,
+    /Свежих вариантов · 0/
+  ])
+    assert.match(status.text, re)
+  const stats = await r.go(control(status, /Подробности/))
+  for (const re of [
+    /Запросов истории · 3/,
+    /Из кэша · 0/,
+    /Разновидностей · 3/,
+    /Повторов · 0/,
+    /Ниже порога · 2/
+  ])
+    assert.match(stats.text, re)
+  const home = await r.go('home')
+  assert.match(home.text, /1\/1/)
+  assert.ok(home.text.length < 495)
+})
+test('Ближайшие примеры остаются в лотах вне дешёвых 30. Учитывается нехватка по обоим порогам', async () => {
+  const r = fixture(45)
+  for (let i = 0; i < 45; i++) {
+    const p = i >= 41 ? 30000 : 5100
+    r.parts[0][i][1] = p
+    r.fixtures['v2/full-history/' + (1000 + i)] = history(r, 1000 + i, i >= 41 ? 405 : 53)
+  }
+  await cycle(r, 0)
+  const v = await r.results()
+  assert.equal(v.raw.length, 30)
+  assert.equal(v.history.length, 0)
+  const page = await r.go('raw')
+  assert.equal(
+    page.reply_markup.inline_keyboard.flat().filter((b) => b.text.includes('не хватило')).length,
+    3
+  )
+  const item = await r.go(control(page, /Series 41/))
+  assert.match(item.text, /Не хватило 3,73 ₽/i)
+  assert.match(item.text, /Сверьте ID 1041/)
+  assert.match(item.text, /Покупатель не подтверждён/)
+  await r.go('/set roi 20')
+  assert.match((await r.go('item:1041:raw:0:30000')).text, /Не хватило 13,73 ₽/i)
+})
+test('Смена области и типа пересчитывает сохранённые результаты. Срок и конкуренты указаны явно', async () => {
+  const r = fixture(2)
+  await cycle(r, 0)
+  await r.go('/add ' + name(0))
+  await r.go('scope:watch')
+  assert.deepEqual(
+    (await r.results()).history.map((l) => l.id),
+    ['1000']
+  )
+  await r.go('kind:case')
+  const card = await r.go('item:1000:history:0:30000')
+  assert.match(card.text, /Возраст истории/)
+  assert.match(card.text, /просмотренных частях/)
+  assert.match(card.text, /Сверьте ID 1000/)
+})
+test('Перепроверка отзывает прежний результат при запрете источника, подмене файла и сбое истории', async () => {
+  for (const why of ['wait', 'source', 'history']) {
+    const r = fixture(1)
+    r.manifest.format.push('source')
+    r.parts[0][0].push('STEAM')
+    await cycle(r, 0)
+    assert.equal((await r.results()).history.length, 1)
+    if (why === 'wait')
+      await r.db.change((s) => {
+        s.wait = r.now() + 30000
+        return true
+      })
+    if (why === 'source') r.parts[0][0][7] = 'ALFASKIN'
+    if (why === 'history') {
+      await r.db.history('1000', { version: 0 })
+      r.fixtures['v2/full-history/1000'] = 500
+    }
+    await r.go('again:1000:30000')
+    await r.flush()
+    assert.equal((await r.results()).history.length, 0, why)
+    assert.match((await r.go('status')).text, /не подтверждён|недоступ|изменил/i)
+  }
+})
+test('Пул, превышающий раннюю отсечку, не теряет поздний ID с незаметным по имени снижением', async () => {
+  const r = fixture(260)
+  r.manifest.format.push('old_price')
+  for (const x of r.parts[0]) x.push(30000)
+  r.parts[0][259][7] = 46000
+  await cycle(r, 0)
+  assert.ok(requests(r).some((x) => x.endsWith('/1259')))
+})
+test('Одинаковая версия с изменённым составом не закрывает полный снимок', async () => {
+  const r = lab([[row(0)], [row(1)]], 1)
+  await r.go('/start')
+  await r.flush()
+  r.manifest.items[0] = '12345678901234.json'
+  r.fixtures['full-export/12345678901234'] = [row(0)]
+  await r.go('scan')
+  await r.flush()
+  const state = await r.db.get()
+  assert.equal(state.rounds, 0)
+  assert.equal(state.coverage.seen.length, 1)
+})
+test('Просроченная страница, исчерпание KV и предел времени отмечаются отдельно от пустого рынка', async () => {
+  for (const reason of ['KV', 'времени', 'устарела']) {
+    const r = fixture(2)
+    await r.go('/start')
+    await r.step()
+    if (reason === 'KV')
+      await r.db.change((s) => {
+        s.budget.kv = 1449
+        return true
+      })
+    else if (reason === 'времени')
+      await r.db.change((s) => {
+        s.job.row.started = r.now() - 261000
+        return true
+      })
+    else for (const k of r.kv.map.keys()) if (k.includes('-pool-')) r.kv.map.delete(k)
+    await r.flush()
+    assert.match((await r.go('history')).text, new RegExp(reason, 'i'))
+    assert.equal(requests(r).length, 0)
+  }
+})
+test('Второй ID вне диапазона с другой ценой отзывает первую оценку даже за пределами raw', async () => {
+  const parts = [[...Array.from({ length: 45 }, (_, i) => row(i, 5000)), row(99)], [row(99, 80000)]]
+  const r = lab(parts)
+  r.orders.items = []
+  r.fixtures['v2/full-history/1099'] = history(r, 1099)
+  await cycle(r, 0)
+  assert.equal((await r.results()).history.length, 0)
+  assert.equal((await r.db.get()).last.conflicts, 1)
+})
+test('У владельца есть доступ к большой очереди приоритетов из личного чата', async () => {
+  const r = fixture(120)
+  await r.db.init()
+  for (let i = 0; i < 95; i++) await r.go('/add ' + name(i))
+  assert.equal((await r.db.get()).watch.length, 95)
+  await r.go('scope:watch')
+  const a = await cycle(r, 0)
+  assert.equal(a.names, 95)
+  assert.equal(a.historyGET, 60)
+  const b = await cycle(r, 1)
+  assert.equal(b.historyGET, 35)
+  assert.equal(b.checked, 95)
+})
+test('Повторная доставка после 429 не обнуляет квоту. Долгий Retry-After уважает ручная проверка', async () => {
+  const r = fixture(5)
+  r.fixtures['v2/full-history/1000'] = (url) => ({
+    url,
+    status: 429,
+    ok: false,
+    headers: { get: () => '460' }
+  })
+  await cycle(r, 0)
+  const s = await r.db.get()
+  assert.equal(s.last.historyRequests, 1)
+  assert.ok(s.wait >= r.now() + 460000)
+  await r.go('scan')
+  await r.worker.run()
+  assert.equal(r.queue.length, 0)
+  assert.match((await r.go('history')).text, /429|ограничение/i)
+})
+test('Отказ KV с паузой источника блокирует новое задание до разрешённого времени', async () => {
+  const r = fixture(1)
+  r.kv.getMany = async () => {
+    throw Object.assign(Error('quota'), { parameters: { retry_after: 30 } })
+  }
+  await cycle(r, 0)
+  assert.ok((await r.db.get()).wait >= r.now() + 30000)
+  assert.match((await r.go('status')).text, /Ограничение KV/)
+})

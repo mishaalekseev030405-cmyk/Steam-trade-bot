@@ -261,7 +261,12 @@ function summary(s, j, now) {
   const r = j.row
   if (r.incomplete) return 'Частичная проверка • ' + r.incomplete
   if (j.target && j.verdict) return j.verdict
-  if (j.target && r.parts) return 'ID и цена подтверждены • № ' + j.target.id
+  if (j.target && r.parts) {
+    if (!s.lots.some((x) => x.id === j.target.id && validTime(x.at, now)))
+      return 'Лот не подтверждён • цена устарела'
+    if (!r.stats || r.statsErrors) return 'Расчёт не подтверждён • история недоступна или исчерпан лимит'
+    return 'ID и цена подтверждены • № ' + j.target.id
+  }
   if (!r.parts) return 'Источник недоступен'
   const v = views(s, now),
     n = v.found.length
@@ -272,7 +277,7 @@ function summary(s, j, now) {
   return 'Совпадений нет в проверенных частях'
 }
 // Обрабатываем все свежие сводки пакетами до отбора новых сетевых имён.
-function assess(b, j, g, info, t, onAssess) {
+function assess(b, j, g, info, t, onAssess, batch) {
   const r = j.row
   const enhanced = []
   let priced = false
@@ -320,7 +325,9 @@ function assess(b, j, g, info, t, onAssess) {
     j.priced = g.name
     r.assessed++
   }
-  if (enhanced.length) save(b, enhanced, t, j.target?.id)
+  if (batch) {
+    for (const item of enhanced) batch.push(item)
+  } else if (enhanced.length) save(b, enhanced, t, j.target?.id)
 }
 async function stageHistory(db, j, groups) {
   const prefix = [j.id, j.step, 'work'].join('-')
@@ -398,7 +405,17 @@ export function engine({ db, enqueue, fetcher, now, onAssess, partsPerRun = PART
   async function start(mode = 'auto', target = '', price = '', tick = 0, config = null) {
     const a = await db.get(),
       t = now()
-    if (!a || (config != null && a.config !== config) || a.wait > t) return false
+    if (!a || (config != null && a.config !== config)) return false
+    if (a.wait > t) {
+      if (target)
+        await db.change((b) => {
+          if (b.wait <= t || b.config !== a.config) return false
+          b.lots = b.lots.filter((l) => l.id !== target || (price && String(l.price) !== String(price)))
+          b.status = 'Лот не подтверждён • ограничение источника'
+          return true
+        })
+      return false
+    }
     if (
       mode === 'auto' &&
       (!a.on ||
@@ -478,8 +495,12 @@ export function engine({ db, enqueue, fetcher, now, onAssess, partsPerRun = PART
       dataStore = quota.charged
     let requests = 0,
       observed = null
-    const get = async (path) => {
+    const get = async (path, g) => {
       quota.http(path.startsWith('v2/full-history/') && path !== catalog)
+      if (g && !j.target) {
+        b.cursors ??= {}
+        b.cursors[g.lane] = g.name
+      }
       requests++
       if (j.tries && requests === 1) r.retries++
       if (path === catalog) r.catalogReads = (r.catalogReads || 0) + 1
@@ -491,7 +512,8 @@ export function engine({ db, enqueue, fetcher, now, onAssess, partsPerRun = PART
       const tm = now()
       if (tm >= lock.job.until) return false
       quota.settle()
-      r.remaining = Math.max(0, r.uniqueNames - r.assessed)
+      r.remaining = Math.max(0, r.uniqueNames - r.stats)
+      r.unpriced = Math.max(0, r.stats - r.assessed)
       if (r.parts) b.last = clone(r)
       if (delay) {
         j.busy = false
@@ -658,7 +680,10 @@ export function engine({ db, enqueue, fetcher, now, onAssess, partsPerRun = PART
                 l.id === j.target.id &&
                 l.price === j.target.price &&
                 l.name === j.target.name &&
-                l.key === j.target.key
+                l.key === j.target.key &&
+                l.source === j.target.source &&
+                l.float === j.target.float &&
+                l.realInstance === j.target.realInstance
             )
           : lots
         if (j.target && !list.length) {
@@ -666,7 +691,9 @@ export function engine({ db, enqueue, fetcher, now, onAssess, partsPerRun = PART
           j.verdict =
             price != null && Number(price) !== j.target.price
               ? 'Цена изменилась • прошлый лот снят с показа'
-              : 'Лот не подтверждён в проверенной части'
+              : price != null
+                ? 'Лот не подтверждён • вариант или условия изменились'
+                : 'Лот не подтверждён в проверенной части'
         }
         let book = null
         if (list.length && (!j.nameOnly || j.target)) {
@@ -689,7 +716,7 @@ export function engine({ db, enqueue, fetcher, now, onAssess, partsPerRun = PART
           r.orderNote = book.exact
             ? 'Заявки проверены'
             : book.byName
-              ? 'Заявки только по имени • нет точной привязки'
+              ? 'Ориентир по имени. Площадка не подтверждает заявку на конкретный вариант'
               : 'Нет доступа к точным заявкам'
         }
         r.time = now()
@@ -749,9 +776,9 @@ export function engine({ db, enqueue, fetcher, now, onAssess, partsPerRun = PART
           if (j.target.rival && j.target.rival.file !== file) competitors.push(j.target.rival)
           attachRival(l, competitors)
         }
-        if (!j.verdict) await collect(dataStore, b, j, list, ids, now(), below)
+        if (!j.verdict) await collect(dataStore, j, list, ids, { part, file, at, snapshot }, below)
         save(b, list, now(), j.target?.id)
-        if (b.wait > now()) return end()
+        if (b.wait > now()) return await end()
         return await tail()
       }
       if (j.stage === 'catalog') {
@@ -799,18 +826,20 @@ export function engine({ db, enqueue, fetcher, now, onAssess, partsPerRun = PART
         r.planned = sorted.length
         for (let i = 0; i < sorted.length; i += 100) {
           const part = sorted.slice(i, i + 100)
+          const batch = []
           const records = await dataStore.histories(part.map((g) => g.code))
           for (let k = 0; k < part.length; k++) {
             const g = part[k],
               info = records[k]
             if (cacheValid(info, g.code, g.name, now())) {
               r.cacheHits++
-              assess(b, j, g, info, now(), onAssess)
+              assess(b, j, g, info, now(), onAssess, batch)
             } else {
               if (info) r.invalidCache++
               misses.push(g)
             }
           }
+          if (batch.length) save(b, batch, now(), j.target?.id)
         }
         const selected = chooseNames(misses, b, guide, now(), quota.historyLeft())
         r.newNames = selected.length
@@ -833,11 +862,7 @@ export function engine({ db, enqueue, fetcher, now, onAssess, partsPerRun = PART
           try {
             let info = j.previous
             if (!cacheValid(info, g.code, g.name, now())) {
-              if (!j.target) {
-                b.cursors ??= {}
-                b.cursors[g.lane] = g.name
-              }
-              const data = await get('v2/full-history/' + g.code)
+              const data = await get('v2/full-history/' + g.code, g)
               info = verifiedHistory(data, g, now())
               await dataStore.history(g.code, info)
               j.previous = info
@@ -892,6 +917,7 @@ export function engine({ db, enqueue, fetcher, now, onAssess, partsPerRun = PART
         const delay = e.retry || j.tries * 3
         if (delay <= 60) return commit(delay)
       }
+      if (e.retry && r.parts) return incomplete(issue(e))
       if (j.stage === 'catalog' && !e.retry) {
         r.statsErrors++
         return incomplete('Каталог • ' + issue(e))

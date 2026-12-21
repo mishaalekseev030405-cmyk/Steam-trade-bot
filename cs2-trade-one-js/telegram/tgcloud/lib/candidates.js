@@ -107,9 +107,7 @@ function byGroup(map, l) {
   map.get(key).push(l)
 }
 // При переполнении нельзя игнорировать потерянных конкурентов.
-export async function collect(db, s, j, list, ids, now, below = []) {
-  if (!list.length && !below.length) return
-  const { part, file, at, snapshot } = list[0] || below[0]
+export async function collect(db, j, list, ids, meta, below = []) {
   const groups = new Map(),
     lows = new Map(),
     data = []
@@ -133,11 +131,20 @@ export async function collect(db, s, j, list, ids, now, below = []) {
     }
   }
   for (const [k, l] of lows) data.push([k, l.id, l.price])
+  // ID за пределами фильтров всё равно может встретиться в соседней части
+  // с другой ценой. Храним только цифры без полей продавца и описания.
+  if (!j.target) {
+    const active = new Set(list.map((l) => l.id))
+    for (const l of lows.values()) active.add(l.id)
+    const excluded = [...ids.keys()].filter((id) => !active.has(id))
+    for (let i = 0; i < excluded.length; i += 1000) data.push(excluded.slice(i, i + 1000).join('.'))
+  }
+  if (!data.length) return
   const prefix = j.id + '-' + j.step
   j.blocks ??= []
-  if ((j.row.pageBytes += bytes(data)) > 6_000_000) throw Error('Лимит памяти очереди')
+  if ((j.row.pageBytes += bytes(data)) > 8_000_000) throw Error('Лимит памяти очереди')
   const ref = await pages(db, prefix + '-pool', data)
-  j.blocks.push({ ref, meta: { file, part, at, snapshot } })
+  j.blocks.push({ ref, meta })
 }
 export async function consolidate(db, s, j, now) {
   const groups = new Map(),
@@ -157,11 +164,16 @@ export async function consolidate(db, s, j, now) {
     for (const [key, id, price, file] of values)
       low.set(key, { id, price, file, at: s.coverage.at, snapshot: s.coverage.stamp })
   }
-  const names = new Set()
+  const names = new Set(),
+    excluded = new Set()
   for (const { ref, meta } of j.blocks) {
     const data = await restore(db, ref)
     if (!data) return null
     for (const x of data) {
+      if (typeof x === 'string') {
+        for (const id of x.split('.')) excluded.add(id)
+        continue
+      }
       if (x.length === 2) {
         verify(x[0], x[1])
         continue
@@ -187,6 +199,7 @@ export async function consolidate(db, s, j, now) {
       byGroup(groups, l)
     }
   }
+  for (const id of seen.keys()) if (excluded.has(id)) conflicts.add(id)
   r.uniqueNames = names.size
   if (!j.target) {
     const prefix = j.id + '-' + j.step
@@ -217,7 +230,9 @@ export async function consolidate(db, s, j, now) {
     ].sort(cheapest)
     const rivals = active.flatMap((x) => (x.rival ? [x, x.rival] : [x]))
     if (low.has(key)) rivals.push(low.get(key))
-    const two = rivals.filter((x) => !conflicts.has(x.id)).sort(cheapest)
+    const two = rivals
+      .filter((x) => !conflicts.has(x.id) && x.snapshot === latest.snapshot && x.at === latest.at)
+      .sort(cheapest)
     const top = two.length ? [two[0], two.find((x) => x.id !== two[0].id)] : []
     for (const l of active) {
       if (conflicts.has(l.id)) l.conflict = true

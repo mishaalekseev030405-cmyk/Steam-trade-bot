@@ -332,8 +332,13 @@ export function detail(l, s, now) {
       ? copy.rival.price
       : null
   const scenario = estimate(copy, copy.series, s.f, now, { otherAsk })
-  if (!scenario.eligible)
+  if (!scenario.eligible) {
+    if (scenario.gross) {
+      const byRate = Number((BigInt(scenario.cost) * BigInt(s.f.roi) + 9999n) / 10000n)
+      scenario.shortfall = Math.max(s.f.profit, byRate) - scenario.diff
+    }
     return { ...copy, ok: false, scenario, reason: reason + '. ' + scenario.reason }
+  }
   for (const key of ['bid', 'volume', 'bidAt', 'bidKey', 'bidName', 'profit', 'ok']) delete copy[key]
   return { ...copy, kind: 'history', scenario }
 }
@@ -345,6 +350,7 @@ export function views(s, now) {
     estimates = []
   const hidden = new Map(s.hidden || [])
   for (const l of s.lots) {
+    if (s.request?.id === l.id) continue
     if (hidden.has(l.id) && l.price >= hidden.get(l.id)) continue
     const q = detail(l, s, now)
     if (q) (q.ok ? found : q.kind === 'history' ? estimates : raw).push(q)
@@ -356,7 +362,20 @@ export function views(s, now) {
     seen.add(key)
     return true
   })
-  return { found: found.sort(order), history, raw: raw.sort((a, b) => a.price - b.price || byId(a, b)) }
+  const near = [],
+    names = new Set()
+  const byGap = raw
+    .filter((l) => l.scenario?.shortfall > 0)
+    .sort((a, b) => a.scenario.shortfall - b.scenario.shortfall || byId(a, b))
+  for (const l of byGap) {
+    if (names.has(l.name)) continue
+    l.near = true
+    near.push(l)
+    names.add(l.name)
+    if (near.length === 3) break
+  }
+  const rest = raw.filter((l) => !near.includes(l)).sort((a, b) => a.price - b.price || byId(a, b))
+  return { found: found.sort(order), history, raw: [...near, ...rest] }
 }
 export function save(s, lots, now, pinned = '') {
   const byId = new Map(s.lots.map((l) => [l.id, l]))

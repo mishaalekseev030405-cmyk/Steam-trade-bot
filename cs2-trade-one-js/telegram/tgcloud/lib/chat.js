@@ -1,6 +1,6 @@
 import { restore } from './candidates.js'
 import { classify, settings, fields, scale } from './rules.js'
-import { save, views, validTime, pageUrl } from './market.js'
+import { save, views, validTime, pageUrl, bytes } from './market.js'
 import { stop, PARTS } from './run.js'
 
 export const validOwner = (id) =>
@@ -31,16 +31,75 @@ function state(s, now, found) {
   if (s.status.startsWith('Свежих находок') && !found.length) return 'Нет свежих находок'
   return s.status
 }
-function status(s, now, found, raw, history) {
+function progress(s) {
+  const l = s.job?.row || s.last,
+    c = s.coverage
+  if (!l) return 'Ожидается первая проверка'
+  const ready = l && (!s.job || s.job.stage !== 'offer')
+  return [
+    'Части снимка · ' + (c ? c.seen.length + '/' + c.total : '—'),
+    ready
+      ? 'Разных имён · ' + (l.uniqueNames || 0) + '   Оценено имён · ' + (l.assessed ?? '—')
+      : 'Идёт сбор данных о лотах',
+    ready
+      ? 'Осталось проверить · ' + (l.remaining ?? '—') + '   Без расчёта · ' + (l.unpriced ?? '—')
+      : ''
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+function emptyReason(s, now, op) {
+  const r = s.job?.row || s.last
+  if (s.wait > now) return 'Ограничение источника. Повтор после ' + date(s.wait) + ' по Самаре.'
+  if (s.failed) return 'Источник недоступен. ' + s.failed
+  if (!r) return 'Проверка ещё не проводилась.'
+  if (!s.job && !validTime(r.at, now)) return 'Данные устарели.'
+  if (r.incomplete) return 'Частичная проверка • ' + r.incomplete
+  if (s.job) return 'Проверка продолжается.'
+  if (!r.filtered) return 'В прочитанных частях нет лотов по вашим фильтрам.'
+  if (op === 'found') return r.orderNote && !r.exact ? r.orderNote : 'Нет подходящих точных заявок.'
+  if (op === 'raw') return 'Среди просмотренных лотов нет других свежих предложений.'
+  if (r.statsErrors && !r.stats) return 'История продаж недоступна.'
+  if (!r.stats && r.newNames === 0 && r.planned)
+    return 'Лимит новых запросов исчерпан. Будут проверены в следующих циклах.'
+  if (!r.assessed) return 'Недостаточно данных о недавних продажах.'
+  if (s.hidden?.length && views({ ...s, hidden: [] }, now).history.length)
+    return 'Подходящие лоты скрыты до снижения цены.'
+  if (r.historyReasons?.['Ниже порога'])
+    return 'В проверенных вариантах разница или доходность ниже порога.'
+  return 'Нет совпадений по заданным порогам.'
+}
+function status(s, now, found, raw, history, details = false) {
   const l = s.job?.row || s.last,
     c = s.coverage
   const lines = [
     mode(s) + ' · Самара (UTC+4)',
     state(s, now, found),
-    'Последнее обращение · ' + date(s.attempt),
     'Успешное чтение · ' + date(s.lastOK),
+    progress(s),
+    'Свежих вариантов · ' + (found.length + history.length),
     'По заявкам · ' + found.length + '   По истории · ' + history.length + '   Лоты · ' + raw.length
   ]
+  if (!details) {
+    if (s.request) lines.push('В очереди перепроверка № ' + s.request.id)
+    if (!s.job && s.last && !validTime(s.last.at, now)) lines.push('Данные последнего чтения устарели')
+    if (c && c.seen.length < c.total) lines.push('Частичная проверка снимка')
+    if (!found.length && !history.length) lines.push(emptyReason(s, now, 'history'))
+    if (l?.errors.length) lines.push(...l.errors)
+    if (s.failed) lines.push(s.failed)
+    lines.push(
+      'Всего проверено строк · ' + s.checked,
+      'Следующая попытка · ' +
+        (s.job
+          ? 'проверка идёт'
+          : s.on
+            ? date(Math.ceil(Math.max(now + 1, s.wait) / 300000) * 300000)
+            : 'по кнопке')
+    )
+    if (s.wait > now) lines.push('Повтор не раньше ' + date(s.wait))
+    return [...new Set(lines)].join('\n')
+  }
+  lines.push('Последнее обращение · ' + date(s.attempt))
   if (s.request) lines.push('В очереди перепроверка № ' + s.request.id)
   if (s.lastOK && s.last && !validTime(s.last.at, now)) lines.push('Данные последнего чтения устарели')
   if (l) {
@@ -50,11 +109,14 @@ function status(s, now, found, raw, history) {
       'Текущая проверка · ' + date(l.started),
       'Снимок · ' + date(l.at) + (l.at && l.at <= now ? ' · ' + age(l.at, now) : ''),
       'Разных имён · ' + (l.uniqueNames || 0) + '   Запросов · ' + (l.requests || 0),
+      'Запросов истории · ' + (l.historyRequests || 0) + '   Повторов · ' + (l.retries || 0),
+      'Разновидностей · ' + (l.variants || 0) + '   Конфликтов ID · ' + (l.conflicts || 0),
+      'Прочитано историй · ' + l.stats + '   Операций с данными KV · ' + (l.dataOps || 0),
       'Сводок · ' +
         (l.summaries || 0) +
         '   Из кэша · ' +
         (l.cacheHits || 0) +
-        '   Оценено · ' +
+        '   По истории проверено вариантов · ' +
         (l.evaluated || 0),
       'Заявки · ' + date(l.quotes) + (l.quotes && !fresh ? ' (устарели)' : ''),
       'Свежих заявок · ' + (fresh ? l.active : 0) + '  С точным ключом · ' + (fresh ? l.exact : 0),
@@ -141,6 +203,8 @@ function historyCard(q, f, now) {
     'Оценка по прошлым продажам. Покупатель не подтверждён.',
     'Лот · ' + date(q.at) + ' по Самаре · ' + age(q.at, now),
     'История · ' + date(h.at) + ' по Самаре · ' + q.key,
+    'Возраст истории · ' + age(h.at, now),
+    'Сверьте ID ' + q.id + ' и цену на странице предмета.',
     'Источник · Market.CSGO' + (q.source ? ' / ' + q.source : ''),
     q.tradableAt
       ? 'Ограничение до ' + date(q.tradableAt) + ' по Самаре.'
@@ -198,12 +262,14 @@ function card(q, f, now) {
           ')'
       )
     else lines.push('Выручка, прибыль и доходность не подтверждены.')
+    if (q.scenario?.shortfall)
+      lines.push('Не хватило ' + rub(q.scenario.shortfall) + ' чистой разницы до обоих порогов.')
   }
   lines.push(
     q.tradableAt
       ? 'Ограничение до ' + date(q.tradableAt) + ' по Самаре.'
       : 'Срок перепродажи неизвестен.',
-    'Заявка может исчезнуть. Перед покупкой сверьте ID и цену.'
+    'Сверьте ID ' + q.id + ' и цену на странице предмета. Заявка может исчезнуть.'
   )
   return lines.join('\n')
 }
@@ -309,30 +375,31 @@ export function screen(s, cmd, now, note = '') {
     const byRate = op !== 'raw' && s.sort === 'roi'
     if (byRate) a.sort(rateOrder)
     const { page, nav } = pages(a)
-    if (!a.length) text += '\nНет свежих результатов. ' + state(s, now, found)
-    if (op === 'found' && !a.length) {
-      text += '\n' + (s.last?.orderNote || 'Нет подходящих точных заявок') + '. Откройте «По истории».'
-      rows.push([btn('По истории', 'history')])
+    if (!a.length) {
+      text += '\nНет свежих результатов. ' + emptyReason(s, now, op)
+      if (op === 'found') {
+        text += '\nОткройте «По истории».'
+        rows.push([btn('По истории', 'history')])
+      }
+      if (s.last) text += '\n' + progress(s)
+      rows.push([change('Проверить сейчас', 'scan'), btn('Статус', 'status')])
     }
-    if (op === 'history' && !a.length && s.last)
-      text +=
-        '\n' +
-        (s.last.statsErrors
-          ? 'Часть истории недоступна.'
-          : s.last.summaries
-            ? 'Нет совпадений по заданным порогам.'
-            : 'Недостаточно проверенной истории.')
+    const nearest = op === 'raw' ? a.filter((l) => l.near) : []
+    if (page === 0 && nearest.length)
+      text += '\nБлиже всего к порогам из проверенных. Покупатель не подтверждён.'
     if (op === 'history' && a.length) text += '\nОценка по прошлым продажам. Покупатель не подтверждён.'
     for (const q of a.slice(page * 5, page * 5 + 5)) {
       rows.push([
         btn(
-          (byRate
-            ? roi(q.scenario?.roiPct ?? q.roi)
-            : q.ok
-              ? '+' + rub(q.profit)
-              : q.kind === 'history'
-                ? signed(q.scenario.diff)
-                : rub(q.price)) +
+          (nearest.includes(q)
+            ? rub(q.price) + ' · не хватило ' + rub(q.scenario.shortfall)
+            : byRate
+              ? roi(q.scenario?.roiPct ?? q.roi)
+              : q.ok
+                ? '+' + rub(q.profit)
+                : q.kind === 'history'
+                  ? signed(q.scenario.diff)
+                  : rub(q.price)) +
             ' · ' +
             q.name.slice(0, 48),
           'item:' + q.id + ':' + op + ':' + page + ':' + q.price
@@ -366,15 +433,16 @@ export function screen(s, cmd, now, note = '') {
       ),
       ...back
     ])
-  } else if (op === 'status') {
-    text = status(s, now, found, raw, history)
+  } else if (op === 'status' || op === 'details') {
+    text = status(s, now, found, raw, history, op === 'details')
     rows = [
-      [btn('Обновить', 'status')],
+      [btn('Обновить', op), op === 'details' ? btn('Кратко', 'status') : btn('Подробности', 'details')],
+      [change('Проверить сейчас', 'scan')],
       [btn('По заявкам', 'found'), btn('По истории', 'history'), btn('Лоты', 'raw')],
       back
     ]
   } else if (op === 'watch') {
-    text = 'Мой список (' + s.watch.length + '/30)'
+    text = 'Мой список (' + s.watch.length + '/100)'
     const { page, nav } = pages(s.watch)
     text += '\n' + scope(s) + ' · ' + kinds[s.type]
     for (const [idx, n] of s.watch.slice(page * 5, page * 5 + 5).entries()) {
@@ -416,7 +484,7 @@ export function screen(s, cmd, now, note = '') {
       rub(f.min) + ' – ' + rub(f.max) + ' · прибыль от ' + rub(f.profit),
       s.on ? 'Каждые 5 минут проверяется часть рынка.' : 'Проверка только по кнопке.',
       'Последнее успешное чтение · ' + date(s.lastOK) + ' по Самаре',
-      'Проверено в последнем чтении · ' + (s.last?.count || 0),
+      progress(s),
       'Свежих вариантов · ' + (found.length + history.length),
       state(s, now, found)
     ].join('\n')
@@ -479,7 +547,7 @@ function apply(b, key, value, extra, arg, now) {
     const name = key === 'follow' ? item?.name : arg
     if (!classify(name))
       throw Error('Проверьте точное название кейса или скина с износом. Особые узоры исключены.')
-    if (b.watch.length >= 30 || b.watch.includes(name))
+    if (b.watch.length >= 100 || bytes([...b.watch, name]) > 12000 || b.watch.includes(name))
       throw Error('Список заполнен или предмет уже добавлен')
     b.watch.push(name)
     if (b.scope === 'all') return
@@ -497,7 +565,7 @@ function apply(b, key, value, extra, arg, now) {
   b.job = null
   b.request = null
   // Пересчёт по сохранённым первичным данным, без переноса прежнего результата.
-  b.lots = key === 'set' ? b.lots.filter((l) => l.series) : []
+  b.lots = b.lots.filter((l) => l.series)
   save(b, [], now)
   b.named = null
   b.search = null
