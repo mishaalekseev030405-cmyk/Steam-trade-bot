@@ -14,11 +14,11 @@ esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
-curl --proto '=https' --tlsv1.2 -fsSL --retry 2 --connect-timeout 15 --max-time 120 'https://raw.githubusercontent.com/mishaalekseev030405-cmyk/Steam-trade-bot/6260d52d49e5ba7653e7c96c7286efc201467988/cs2-trade-one-js/telegram/server/Torgash-VPS-update.tar.gz' -o release.tar.gz
-printf '%s  release.tar.gz\n' '624720a65de2cc88057683ea59eddfbf4463aff3b069a1559e242c2f2fe47a18' | sha256sum --check
+curl --proto '=https' --tlsv1.2 -fsSL --retry 2 --connect-timeout 15 --max-time 120 'https://raw.githubusercontent.com/mishaalekseev030405-cmyk/Steam-trade-bot/ee64157588a7d53463c7b3ad249223d2acf6cde6/cs2-trade-one-js/telegram/server/Torgash-VPS-update.tar.gz' -o release.tar.gz
+printf '%s  release.tar.gz\n' 'a7733bf5f800c71d412bcaacb971618bda29528deff03ea22b68c8c6a5e8fcb3' | sha256sum --check
 tar --no-same-owner -xzf release.tar.gz
 if [[ ${1:-} == --check ]]; then
-  /opt/torgash/node24/bin/node --import ./tests/offline.js --test server/vps.test.mjs server/trade.test.mjs server/mobile.test.mjs
+  /opt/torgash/node24/bin/node --import ./tests/offline.js --test server/vps.test.mjs server/trade.test.mjs server/mobile.test.mjs server/protection.test.mjs
   exit 0
 fi
 bash server/update.sh upgrade --prompt
