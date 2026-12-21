@@ -1,5 +1,15 @@
 import { validOwner } from '../tgcloud/lib/chat.js'
-import { initialConfig, fields, need, validate, permit, totals, open, positive } from './strategy.mjs'
+import {
+  initialConfig,
+  fields,
+  need,
+  validate,
+  permit,
+  totals,
+  open,
+  positive,
+  walletNet
+} from './strategy.mjs'
 
 export function migrate(db) {
   db.exec(`PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL;
@@ -86,6 +96,14 @@ export function journal(db, owner, now = Date.now) {
       paid: p.paid,
       proposed: p.proposed,
       received: p.received,
+      receivedAt: p.receivedAt,
+      unlockAt: p.unlockAt,
+      steamTrade: p.steamTrade,
+      creditDue: p.creditDue,
+      pendingCredit: p.pendingCredit,
+      transferredAt: p.transferredAt,
+      reversal: p.reversal,
+      marketExit: p.marketExit,
       result: p.result,
       lossRisk: p.lossRisk,
       revision: p.revision
@@ -166,6 +184,8 @@ export function journal(db, owner, now = Date.now) {
           expected: quote.diff,
           fee: c.fee,
           cashBefore: cash,
+          walletBase: cash - walletNet(all()),
+          forecast: quote,
           state: 'buy',
           pending: 'buy',
           unknown: true,
@@ -174,7 +194,7 @@ export function journal(db, owner, now = Date.now) {
         return write(p, {}, 'intent.buy')
       })
     },
-    intent(p, kind, price, c, loss) {
+    intent(p, kind, price, c, loss, marketExit, cash) {
       return atomic(() => {
         const active = config()
         need(
@@ -192,6 +212,15 @@ export function journal(db, owner, now = Date.now) {
             (kind === 'list' ? p.state === 'held' && !p.listing : p.state === 'listed' && !!p.listing),
           'Нет подтверждённого предмета.'
         )
+        if (kind === 'list' && p.lot.source === 'STEAM')
+          need(
+            p.steamTrade &&
+              p.asset === p.proof &&
+              positive(p.receivedAt) &&
+              p.unlockAt >= p.receivedAt + 7 * 86400000 &&
+              now() >= p.unlockAt,
+            'Не подтверждено окончание защиты Steam.'
+          )
         const t = totals(all(), active, now())
         need(
           !loss ||
@@ -205,6 +234,8 @@ export function journal(db, owner, now = Date.now) {
           {
             revision: c.revision,
             proposed: price,
+            marketExit,
+            ...(kind === 'list' ? { saleBase: cash - walletNet(all()), listRequestedAt: now() } : {}),
             pending: kind,
             unknown: true,
             lossRisk: Math.max(p.lossRisk, loss),

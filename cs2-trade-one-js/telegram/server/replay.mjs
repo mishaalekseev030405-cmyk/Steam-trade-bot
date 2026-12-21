@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
 import { DAY, initialConfig, economics, plan, need } from './strategy.mjs'
+import { weeklySpread } from '../tgcloud/lib/estimate.js'
 import { parseAmount } from '../tgcloud/lib/rules.js'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -114,6 +115,7 @@ export function simulate(series, source, end) {
       n: prior.length,
       n24: day.length,
       days: new Set(prior.map((x) => Math.floor(x.time / DAY))).size,
+      spread7: weeklySpread(prior.map((x) => x.price)),
       median7: median(prior.map((x) => x.price)),
       median24: median(day.map((x) => x.price))
     }

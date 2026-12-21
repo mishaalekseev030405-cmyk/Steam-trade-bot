@@ -8,7 +8,7 @@ const back = () => [btn('Автоторговля', 'menu'), home]
 const yes = 'Подтверждаю реальные сделки'
 const money = (n) => (Number.isSafeInteger(n) ? (n / 100).toFixed(2).replace('.', ',') + ' ₽' : '—')
 const pct = (n) => (Number.isFinite(n) ? n.toFixed(2).replace('.', ',') + '%' : '—')
-const date = (n) => new Date(n + 14400000).toISOString().slice(0, 16).replace('T', ' ') + ' Самара'
+const date = (n) => new Date(n + 14400000).toISOString().slice(0, 19).replace('T', ' ') + ' Самара'
 const mode = (c) =>
   ({
     stop: 'Остановлена',
@@ -41,16 +41,45 @@ const route = (c) =>
 const names = {
   buy: 'Проверяю списание',
   receiving: 'Получение',
+  locked: 'Защита обмена Steam',
   held: 'В инвентаре',
   listing: 'Проверяю выставление',
   listed: 'На продаже',
   repricing: 'Сверяю цену',
   transfer: 'Передача',
-  settling: 'Жду зачисления',
+  settling: 'Продан · деньги на удержании',
   closed: 'Зачислено',
   refund: 'Отменено, возврат учтён',
   rejected: 'Отклонено',
   review: 'Нужна сверка'
+}
+function duration(q) {
+  if (!q?.days) return ''
+  return [
+    'За неделю в расчёте ' + q.volume + ' продаж · разброс ' + pct(q.volatility / 100),
+    'После разблокировки ориентир ' + money(q.gross) + '. Сегодняшний покупатель может уйти.',
+    'Деньги заняты ориентировочно ' +
+      q.capitalDays +
+      '–' +
+      q.capitalMax +
+      ' дн. (7 защиты + около ' +
+      q.waitDays +
+      ' до продажи + 7–8 до зачисления). Срок может увеличиться.'
+  ].join('\n')
+}
+function reversal(r) {
+  if (!r) return ''
+  return [
+    r.returnedTo === 'owner'
+      ? 'Предмет возвращён вам · ID ' + r.asset
+      : r.returnedTo === 'previous'
+        ? 'Предмет вернулся прежнему владельцу.'
+        : r.returnedTo === 'not_delivered'
+          ? 'Передачи предмета не зафиксировано.'
+          : 'Получатель возврата пока не подтверждён.',
+    r.cashVerified ? 'Движение денег подтверждено балансом.' : 'Движение денег требует сверки.',
+    r.side === 'sell' ? 'Компенсация по операции ' + money(r.compensation) : 'Штраф ' + money(r.penalty)
+  ].join('\n')
 }
 function position(p, c, now) {
   const days = Math.floor((now - p.created) / DAY)
@@ -67,10 +96,35 @@ function position(p, c, now) {
   return [
     p.lot.name + ' · ' + p.lot.source,
     'Лот ' + p.lot.id + ' · ' + names[p.state],
-    p.asset ? 'Подтверждённый asset ID ' + p.asset : '',
+    p.asset || p.proof ? 'ID предмета при получении ' + (p.asset || p.proof) : '',
     p.steamTrade ? 'Подтверждённый обмен Steam № ' + p.steamTrade : '',
     p.listing ? 'Продажа № ' + p.listing : '',
     'Создано ' + date(p.created) + ' · ' + days + ' дн.',
+    p.receivedAt && p.lot.source === 'STEAM'
+      ? (p.receiptSource === 'offer' ? 'Получен ' : 'Получение по времени обмена Steam ') +
+        date(p.receivedAt)
+      : '',
+    p.unlockAt && !p.reversal
+      ? p.unlockAt > now
+        ? 'Заблокирован до ' + date(p.unlockAt)
+        : p.state === 'locked'
+          ? 'Срок защиты истёк. Жду свежую проверку передачи на площадке.'
+          : 'Срок защиты до ' + date(p.unlockAt)
+      : '',
+    p.forecast?.days && ['buy', 'receiving', 'locked'].includes(p.state)
+      ? duration(p.forecast) + '\nПри снижении цены ещё на 10% ' + money(p.forecast.stress)
+      : '',
+    p.marketExit ? 'Расчёт по рынку при выставлении или смене цены ' + money(p.marketExit) : '',
+    p.state === 'settling'
+      ? 'К зачислению ' + money(p.pendingCredit) + ' · в доступную сумму не включено.'
+      : '',
+    p.state === 'settling' && p.creditDue
+      ? p.creditDue > now
+        ? 'Проверка зачисления не раньше ' + date(p.creditDue)
+        : 'Срок прошёл. Сверяю зачисление с балансом.'
+      : '',
+    p.state === 'closed' ? 'Зачисление подтверждено ' + date(p.closed) : '',
+    reversal(p.reversal),
     open(p)
       ? 'Занято ' +
         money(risk(p)) +
@@ -80,7 +134,7 @@ function position(p, c, now) {
         money(p.expected)
       : 'Зачисление ' + money(p.received) + ' · итог ' + money(p.result),
     'Списание ' + money(p.paid) + ' · предел покупки ' + money(p.cap),
-    p.until > now ? 'Удержание до ' + date(p.until) : '',
+    !p.unlockAt && !p.creditDue && !p.reversal && p.until > now ? 'Удержание до ' + date(p.until) : '',
     step,
     p.unknown ? 'Нет окончательного подтверждения. Повторный запрос заблокирован.' : '',
     p.message,
@@ -264,6 +318,7 @@ export function mobile({ api, j, worker, now, state }) {
           'Свободно на площадке ' + money(balance?.cash) + ' · на удержании ' + money(balance?.hold),
           'Бюджет ' + money(c.budget) + ' · доступно боту ' + money(balance ? a.available : null),
           'Резерв покупок ' + money(a.reserved) + ' · вложено ' + money(a.invested),
+          'Ожидает зачисления за продажи ' + money(a.pendingCredit),
           'Оценка открытых позиций ' + money(a.expected),
           'Итог закрытых по операциям с расходами ' + money(a.actual),
           'Потери сегодня ' + money(a.loss) + ' · риск выставленных ' + money(a.exposedLoss),
@@ -356,6 +411,7 @@ export function mobile({ api, j, worker, now, state }) {
         else
           try {
             const e = plan(lot, lot.series, lot.rival?.price, c, now(), state().f.sales)
+            if (e.days) text += '\n' + duration(e)
             text +=
               '\nПредельная цена входа ' +
               money(e.max) +

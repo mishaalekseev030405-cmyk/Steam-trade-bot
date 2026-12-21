@@ -108,7 +108,7 @@ export function quality(l, h, now, minSales = 20) {
     'Не хватает свежих завершённых продаж.'
   )
 }
-export function target(l, h, competitor, now, minSales) {
+export function target(l, h, competitor, now, minSales, afterUnlock = false) {
   quality(l, h, now, minSales)
   const base = h.n24 >= 3 ? Math.min(h.median7, h.median24) : h.median7
   // Для Steam дополнительная скидка за время защиты и недавнее снижение.
@@ -116,10 +116,38 @@ export function target(l, h, competitor, now, minSales) {
     h.n24 >= 3
       ? Math.min(1000, Math.max(0, Math.ceil((10000 * (h.median7 - h.median24)) / h.median7)))
       : 0
-  const reserve = 500 + (l.source === 'STEAM' ? 500 : 0) + decline
+  const steam = l.source === 'STEAM'
+  const volume = Math.min(h.n, h.sales)
+  const horizon = steam && !afterUnlock
+  if (horizon)
+    need(
+      Number.isSafeInteger(h.spread7) && h.spread7 >= 0,
+      'Обновите историю для оценки недельных колебаний.'
+    )
+  const volatility = h.spread7 ?? 0
+  // Оценка по времени пяти продаж, минимум одни сутки. Исполнение не гарантировано.
+  const waitDays = Math.max(1, Math.ceil(35 / volume))
+  const extra = horizon
+    ? 500 +
+      Math.min(2000, Math.ceil(volatility / 2)) +
+      Math.max(0, 35 - volume) * 20 +
+      (h.partial ? 200 : 0)
+    : 0
+  const reserve = 500 + extra + decline
   const gross = Math.min(rate(base, reserve), competitor == null ? Infinity : competitor - 1)
   need(positive(gross), 'Неверная цена конкурента.')
-  return { gross, reserve, competitor: competitor ?? null, days: l.source === 'STEAM' ? 7 : 0 }
+  const days = horizon ? 7 : 0
+  return {
+    gross,
+    reserve,
+    competitor: competitor ?? null,
+    volume,
+    volatility,
+    days,
+    waitDays,
+    capitalDays: days + waitDays + (steam ? 7 : 0),
+    capitalMax: days + waitDays + (steam ? 8 : 0)
+  }
 }
 export function plan(l, h, competitor, c, now, minSales) {
   const quote = target(l, h, competitor, now, minSales)
@@ -137,10 +165,24 @@ export function exitPrice(p, quote, c, lossRoom) {
 }
 export const open = (p) => !['closed', 'refund', 'rejected'].includes(p.state)
 export const risk = (p) => (p.paid != null ? p.paid + p.entry : p.reserve)
+// Только изменения кошелька Market, внешние расходы в него не входят.
+export function walletNet(all) {
+  return all.reduce(
+    (n, p) =>
+      n +
+      (p.state === 'refund'
+        ? -(p.penalty || 0)
+        : (p.state === 'closed' ? p.received : 0) -
+          (p.paid ?? 0) +
+          (p.reversal?.cashVerified ? (p.reversal.compensation ?? 0) : 0)),
+    0
+  )
+}
 export function totals(all, c, now, cash = 0) {
   const live = all.filter(open)
   let invested = 0,
     reserved = 0,
+    pendingCredit = 0,
     expected = 0,
     actual = 0,
     loss = 0,
@@ -155,7 +197,8 @@ export function totals(all, c, now, cash = 0) {
     const amount = risk(p)
     if (p.paid != null) {
       invested += amount
-      expected += p.expected ?? 0
+      if (p.state === 'settling') pendingCredit += p.pendingCredit ?? 0
+      if (p.state !== 'review') expected += p.expected ?? 0
     } else reserved += amount
     exposedLoss += p.lossRisk || 0
     byName.set(p.lot.name, (byName.get(p.lot.name) || 0) + amount)
@@ -166,6 +209,7 @@ export function totals(all, c, now, cash = 0) {
     byName,
     invested,
     reserved,
+    pendingCredit,
     expected,
     actual,
     loss,

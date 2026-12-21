@@ -134,9 +134,10 @@ function transport({ method, params, key, body, publicPath }) {
 }
 // Отдельный транспорт только для чтения квитанций личного Steam.
 // Адрес и метод неизменны. Ключи двух площадок никогда не пересекаются.
-async function steamTransport(key, input) {
+async function steamTransport(key, input, method = 'GetTradeHistory') {
+  need(['GetTradeHistory', 'GetTradeOffer'].includes(method))
   const params = new URLSearchParams({ key, input_json: JSON.stringify(input) })
-  const r = await fetch('https://api.steampowered.com/IEconService/GetTradeHistory/v1/?' + params, {
+  const r = await fetch('https://api.steampowered.com/IEconService/' + method + '/v1/?' + params, {
     redirect: 'error',
     signal: AbortSignal.timeout(10000),
     cache: 'no-store'
@@ -237,42 +238,93 @@ export function market({
     }
     throw new Blocked('Инвентарь получен не полностью. Сделки приостановлены.')
   }
+  async function steamReceipt(p, reversal = false, sale = false) {
+    const source = id(sale ? p.asset : p.lot.offerAsset)
+    const earliest = (sale ? (p.listRequestedAt ?? p.created) : p.created) - 120000
+    let cursor = {}
+    for (let page = 0; page < 10; page++) {
+      const { rows, more } = await historyPage({ ...cursor, include_failed: reversal })
+      const found = []
+      for (const t of rows) {
+        const time = Number(t.time_init) * 1000
+        if (!positive(time) || time < earliest || time > now() + 60000) continue
+        if (!sale && p.steamTrade && String(t.tradeid) !== p.steamTrade) continue
+        for (const a of (sale ? t.assets_given : t.assets_received) || []) {
+          if (String(a.assetid) !== source || String(a.appid) !== '730' || String(a.contextid) !== '2')
+            continue
+          need(
+            String(a.amount) === '1' &&
+              String(a.classid) + '_' + String(a.instanceid) === p.lot.key &&
+              !(sale ? t.assets_received : t.assets_given)?.length,
+            'Квитанция не соответствует предмету.'
+          )
+          const trade = id(t.tradeid)
+          if (reversal) {
+            if (!a.rollback_new_assetid || String(a.rollback_new_assetid) === '0') continue
+            if (a.rollback_new_contextid != null) need(String(a.rollback_new_contextid) === '2')
+            const asset = id(a.rollback_new_assetid)
+            need(asset !== source)
+            found.push({ trade, asset, time })
+          } else {
+            need(
+              Number(t.status) === 3 &&
+                (!a.rollback_new_assetid || String(a.rollback_new_assetid) === '0') &&
+                String(a.new_contextid) === '2',
+              'Не подтверждён окончательный обмен Steam.'
+            )
+            const asset = id(a.new_assetid)
+            need(asset !== source, 'Steam не сообщил новый ID.')
+            found.push({ asset, trade, time })
+          }
+        }
+      }
+      if (found.length) return exact(found)
+      const last = rows.at(-1)
+      if (!more || !last || Number(last.time_init) * 1000 < earliest) return null
+      need(positive(Number(last.time_init)) && cursor.start_after_tradeid !== String(last.tradeid))
+      cursor = { start_after_time: Number(last.time_init), start_after_tradeid: id(last.tradeid) }
+    }
+    throw new Blocked('История обменов Steam неполна. Продажа заблокирована.')
+  }
   return {
     ready: !!key,
     steamReady: /^[a-f0-9]{32}$/i.test(steamKey) && key !== steamKey,
     async steamProof(p) {
-      const source = id(p.lot.offerAsset)
-      let cursor = {}
-      for (let page = 0; page < 10; page++) {
-        const { rows, more } = await historyPage(cursor)
-        const matches = []
-        for (const t of rows) {
-          const time = Number(t.time_init) * 1000
-          if (!Number.isSafeInteger(time) || time < p.created - 120000 || time > now() + 60000) continue
-          for (const a of t.assets_received || []) {
-            if (String(a.assetid) !== source || String(a.appid) !== '730' || String(a.contextid) !== '2')
-              continue
-            need(
-              Number(t.status) === 3 &&
-                !t.assets_given?.length &&
-                !a.rollback_new_assetid &&
-                String(a.new_contextid) === '2' &&
-                String(a.amount) === '1' &&
-                String(a.classid) + '_' + String(a.instanceid) === p.lot.key,
-              'Нет окончательной квитанции Steam с нужной разновидностью.'
-            )
-            const asset = id(a.new_assetid)
-            need(asset !== source, 'Steam не сообщил новый ID.')
-            matches.push({ asset, trade: id(t.tradeid) })
-          }
+      const r = await steamReceipt(p)
+      if (!r) return null
+      // time_init относится к обмену. Если Market успел показать номер оффера,
+      // читаем также время перехода оффера в состояние Accepted по тому же tradeid.
+      if (p.steamOffer && !p.steamTrade) {
+        await pace()
+        let offer
+        try {
+          const result = await readSteam(
+            steamKey,
+            { tradeofferid: id(p.steamOffer), language: 'english' },
+            'GetTradeOffer'
+          )
+          offer = result?.response?.offer
+        } catch {
+          throw new Blocked('Не удалось сверить принятие обмена Steam.')
         }
-        if (matches.length) return exact(matches)
-        const last = rows.at(-1)
-        if (!more || !last || Number(last.time_init) * 1000 < p.created - 120000) return null
-        need(positive(Number(last.time_init)) && cursor.start_after_tradeid !== String(last.tradeid))
-        cursor = { start_after_time: Number(last.time_init), start_after_tradeid: id(last.tradeid) }
+        if (offer) {
+          const at = Number(offer.time_updated) * 1000
+          need(
+            String(offer.tradeofferid) === p.steamOffer &&
+              String(offer.tradeid) === r.trade &&
+              Number(offer.trade_offer_state) === 3 &&
+              positive(at) &&
+              at >= p.created - 120000 &&
+              at <= now() + 60000,
+            'Не совпадают оффер и квитанция Steam.'
+          )
+          r.acceptedAt = at
+        }
       }
-      throw new Blocked('История обменов Steam неполна. Продажа заблокирована.')
+      return r
+    },
+    async reversal(p, sale) {
+      return steamReceipt(p, true, sale)
     },
     async identity() {
       return id((await call('get-my-steam-id')).steamid64)
@@ -301,12 +353,23 @@ export function market({
     async alpha(type) {
       return pages('alfaskin-trades', 'offers', { type, stage: 'NEW,CREATED,SUCCESS' })
     },
+    async inventoryFresh(refreshedAfter) {
+      const s = await call('inventory-status')
+      const age = now() - Number(s.last_time_success_update) * 1000
+      need(
+        s.is_updating === false &&
+          age >= 0 &&
+          age < 3600000 &&
+          Number(s.last_time_success_update) * 1000 >= refreshedAfter,
+        'Обновите инвентарь в MarketApp. Нужен свежий снимок после разблокировки.'
+      )
+    },
     async inventory(route) {
       if (route === 'ALFASKIN') return pages('alfaskin-inventory', 'items')
       need(route === 'STEAM')
       return list((await call('my-inventory', { lang: 'en' })).items)
     },
-    async route(route) {
+    async route(route, refreshedAfter = 0) {
       const flags = (await call('test')).status
       need(flags?.site_notmpban === true, 'Площадка не подтвердила отсутствие запрета продажи.')
       if (route === 'STEAM') {
@@ -317,12 +380,7 @@ export function market({
           'Нужны трейд-ссылка, разрешённые обмены, Steam API для P2P и работающий MarketApp с продажами онлайн.'
         )
         await historyPage()
-        const s = await call('inventory-status')
-        const age = now() - Number(s.last_time_success_update) * 1000
-        need(
-          s.is_updating === false && age >= 0 && age < 3600000,
-          'Обновите инвентарь в MarketApp. Кэш старше часа или ещё обновляется.'
-        )
+        await this.inventoryFresh(refreshedAfter)
       } else {
         need(route === 'ALFASKIN', 'Выберите способ передачи.')
         await this.alpha('WITHDRAW')

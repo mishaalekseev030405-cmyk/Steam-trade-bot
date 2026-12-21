@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 dest=server/Torgash-VPS-update.tar.gz
 inputs=(.gitignore .nvmrc package.json package-lock.json owner.js tgcloud.jsonc
  tgcloud/{handlers,lib,tasks}/*.js scripts/*.js tests/*.js
- server/{run,journal,exchange,mobile,strategy,trade,lab,replay,ops,trade.test,mobile.test,update.test,vps.test}.mjs
+ server/{run,journal,exchange,mobile,strategy,trade,lab,replay,ops,trade.test,mobile.test,protection.test,update.test,vps.test}.mjs
  server/{build,install,update}.sh server/VPS_RU.md
  results/{vps-tests.txt,vps-history.json})
 for f in "${inputs[@]}"; do [[ -f $f && ! -L $f ]]; done

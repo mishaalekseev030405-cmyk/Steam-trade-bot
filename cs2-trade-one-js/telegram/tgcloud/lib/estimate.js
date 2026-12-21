@@ -14,6 +14,17 @@ function median(values) {
   return x.length % 2 ? x[i] : x[i - 1] + Math.floor((x[i] - x[i - 1]) / 2)
 }
 
+// Ширина центральных 80% завершённых продаж в базисных пунктах от медианы.
+// Единичный ошибочный максимум не должен определять цену выхода на неделю вперёд.
+export function weeklySpread(values) {
+  const x = values.slice().sort((a, b) => a - b)
+  if (!x.length) return null
+  const i = Math.floor(x.length / 10)
+  const middle =
+    x.length % 2 ? x[(x.length - 1) / 2] : Math.floor((x[x.length / 2 - 1] + x[x.length / 2]) / 2)
+  return Math.min(100000, Math.ceil((10000 * (x[x.length - 1 - i] - x[i])) / middle))
+}
+
 // Использовать только после проверки, что history содержит продажи и цена RUB в рублях.
 // Порядок [unixSeconds, rub, usd, eur, phase] проверяем по format. Не суммировать валюты.
 // id — из точного сопоставления имени с full-history/all, name — ключ сопоставления.
@@ -98,6 +109,7 @@ export function summarizeHistory(response, id, name, now) {
     latest,
     oldest,
     invalid,
+    spread7: weeklySpread(all),
     median7: median(all),
     median24: last.length ? median(last) : null
   }

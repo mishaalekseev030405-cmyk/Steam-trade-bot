@@ -69,7 +69,7 @@ test('Обновление на копии. Реальный процесс Node
     const old = process.env.OLD_TORGASH_SOURCE
     for (const d of ['tgcloud', 'server/run.mjs', 'package.json'])
       cpSync(join(old, d), app + '/' + d, { recursive: true })
-  } else writeFileSync(app + '/server/run.mjs', 'setInterval(()=>{},1000)')
+  } else writeFileSync(app + '/server/run.mjs', 'if (process.argv[1]) setInterval(()=>{},1000)')
   const original = readFileSync(app + '/server/run.mjs', 'utf8')
   let kv = openKV(db)
   const s = initial()

@@ -91,7 +91,7 @@ test('Steam. Защита, точный новый asset ID и tradable, ник�
   await l.sync()
   assert.equal(l.posted[1].m, 'add-to-sale')
   assert.equal(l.posted[1].a.id, '888')
-  assert.equal(l.posted[1].a.price, 40500)
+  assert.equal(l.posted[1].a.price, 42750) // После защиты нет повторной скидки за ожидание недели.
 })
 test('Разрыв после покупки, перезапуск, резерв и однократное списание', async (t) => {
   const l = laboratory(t)
@@ -218,6 +218,7 @@ test('Пауза даёт завершить продажу, стоп сохра
   assert.equal(l.j.config().mode, 'stop')
   assert.equal(l.posted.length, 2)
   l.final(42750, 38475, false)
+  l.cash = 1084.75
   await l.sync()
   assert.equal(l.position().result, 8475)
 })

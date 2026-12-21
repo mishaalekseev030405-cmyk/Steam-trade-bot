@@ -80,7 +80,7 @@ finish(){
 trap finish EXIT
 trap 'exit 1' INT TERM HUP
 if [[ $cmd == upgrade ]]; then
- (cd "$src"; "$node" --import ./tests/offline.js --test server/vps.test.mjs server/trade.test.mjs server/mobile.test.mjs >"$snap/tests.txt") || { echo "Локальные тесты выпуска не прошли. Служба не остановлена. Протокол в $snap/tests.txt";exit 1; }
+ (cd "$src"; "$node" --import ./tests/offline.js --test server/vps.test.mjs server/trade.test.mjs server/mobile.test.mjs server/protection.test.mjs >"$snap/tests.txt") || { echo "Локальные тесты выпуска не прошли. Служба не остановлена. Протокол в $snap/tests.txt";exit 1; }
 fi
 copy_release "$src" "$tools"
 if [[ $cmd == rollback ]]; then
